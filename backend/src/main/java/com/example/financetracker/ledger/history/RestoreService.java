@@ -31,6 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class RestoreService {
 
     public static final String STALE = "RESTORE_STALE";
+    /**
+     * Until HIST-4 part c writes family records (ADR 0006, 15.11, D-1353): a plan that writes any family record or
+     * category is refused with this code. Removed by part c.
+     */
+    public static final String BOOK_RESTORE_NOT_AVAILABLE = "BOOK_RESTORE_NOT_AVAILABLE";
     public static final String EVENT = "RESTORE";
 
     /** The answer of a restore: the plan's count per outcome. */
@@ -110,6 +115,12 @@ public class RestoreService {
             throw new ConflictException("The ledger changed since the preview; preview again", STALE);
         }
         RestorePlanner.Plan plan = planner.ofSnapshot(scope, snapshotId);
+        // Interim until part c (D-1353): the family records aren't written yet, so a plan that would write one is
+        // refused before its blockers; a book plan with no family write restores the personal ledger as in 2b.
+        if (plan.preview().writesFamilyRecords()) {
+            throw new ConflictException("Restoring family records comes in a later version",
+                    BOOK_RESTORE_NOT_AVAILABLE);
+        }
         if (!plan.preview().restorable()) {
             throw new BlockedException(plan.preview());
         }

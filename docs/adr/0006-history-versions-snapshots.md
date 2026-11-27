@@ -950,7 +950,8 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 
 ## 15. Book snapshots (HIST-4 family part)
 
-Status: design (2026-11-26); part a built (2026-11-26, section 15.11), parts b to f not built. Section 10 holds the
+Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
+15.12), parts c to f not built. Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -1290,7 +1291,8 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
   by a statement-counting datasource). Tier: targeted, then quick.
 - **D-1329 (manager) c. The write.** `RestoreService` book path (D-1316 to D-1321): `lockLedger` replaces its `FOR
   UPDATE`; `FamilyRecordService.restoreRecord` and `removeForRestore`; `FamilyPostingService.post` reused unchanged;
-  `Notifications.familyRestored`; `NotificationText` row. Tests: new `FamilyRestoreApplyApiTests` with acceptance off and
+  `Notifications.familyRestored`; `NotificationText` row. (Amended by D-1358: `post` must also post another member's gone payment to
+  their "paid later" for a restore.) Tests: new `FamilyRestoreApplyApiTests` with acceptance off and
   on (`AcceptingMode`), every member's books, notifications and runs; extend `RestoreApplyApiTests` (concurrency with the
   other member's save, accept and restore; step hook in the family writes); `FamilyAcceptApiTests` (accepting a
   restore). Tier: targeted, then quick.
@@ -1354,3 +1356,71 @@ Built as D-1327 says, with these choices of the manager and these interim facts:
   Accepted by the PM on 2026-11-26: the case is rare and safe, since one of the two transactions rolls back and
   nothing is half written.
 - The error texts end with a full stop, as `ApiExceptionHandler` writes every `detail`.
+- **Interim since part b, removed by part c (D-1353):** `POST /api/snapshots/{id}/restore` plans the book; a plan
+  with any family outcome RESTORED, RETURNED, DELETED or ARCHIVED (record or category, blocked or not) answers 409
+  `BOOK_RESTORE_NOT_AVAILABLE` ("Restoring family records comes in a later version."); otherwise its blockers (the
+  family ones included) answer 422, or it restores the personal ledger as in 2b, its BEFORE_RESTORE snapshot still
+  without a `snapshot_ledger` row.
+
+### 15.12 Part b as built (2026-11-26)
+
+`RestorePlanner.ofSnapshot` reads the snapshot's `snapshot_ledger` rows (with the family switch on); a budget he is not
+ACTIVE in now goes to `skippedBudgets` (`NOT_A_MEMBER`), every other one is planned: `RestorePlanner` reads its head, the
+D-1307 check at the head, D-1308's grouped statement and the targets (one `DISTINCT ON` over the candidates), and
+`ledger.family.FamilyRestorePlanner` reads the live records, the candidates' shares, the members, the categories, the
+postings that use them, the candidates' payment links (with his own side's account and its default currency) and, with
+acceptance on, his pending records, then runs the record rules in memory. The rules `updateRecord` and
+`updateSettlement` run moved, unchanged, into `ledger.family.FamilyRecordRules` (D-1317), which both call; its
+`restoreCheck` runs them on a target. Nothing is written. The preview of a book of 10 and of 1,000 family records runs
+34 statements each with acceptance off (`FamilyRestorePreviewStatementsApiTests`) and 35 with it on, the pending
+records' read (`FamilyRestorePreviewStatementsAcceptingApiTests`).
+
+Decisions (D-1350 to D-1356 given by the task; D-1357 on the manager's, as built):
+
+- D-1350 (Sergey) A restored record's shares come from its own split method and basis at the snapshot, by `ShareSplit`
+  for today's members (remainder by today's join order); the budget's split rule is never applied again. EQUAL among the
+  target's share members, PERCENT by its basis points, ONE_MEMBER its member, AMOUNT its amounts. `recalculated` is true
+  only when the computed shares differ from the target's. With the payer among the target's equal or tied members the
+  payer takes the odd cent, so only a record whose payer has no top share can move it: a member who left and returned
+  (a new join date) changes the join order and then the cent (tested). A target member with a share of 0 who is no
+  longer ACTIVE leaves the basis (D-1357 item 1), which under EQUAL also changes who shares and can move the cent: a
+  further case of `recalculated`.
+- D-1351 Switch off: no family field, `atRevisions` the personal ledger only, the restore as 2b. Switch on: `families` and
+  `skippedBudgets` omitted for a snapshot with no `snapshot_ledger` row.
+- D-1352 The JSON as in 15.4's preview: `atRevisions`, `families` [{`ledgerId`, `name`, `counts`, `items`,
+  `paymentLater`, `paymentLaterNote`, `recalculated`, `keptOtherMember`, `blockers`}], `skippedBudgets`; the top-level
+  counts, items and blockers stay personal, `restorable` covers every part, the 422 lists every part's blockers.
+- D-1353 The interim restore order (15.11).
+- D-1354 **Differs from 15.4's SQL:** `bool_and(actor_member IS NOT DISTINCT FROM :me)`, since `bool_and(actor_member
+  = :me)` skips NULLs and would count a record with his version and a BASELINE or RECONCILE one as his. `member` of a
+  kept record: the display name of the latest other actor after M (no row or FORMER: "Former member"), null when the
+  only other versions have no actor. `label`: "expense of 2026-09-10, 30.00 EUR" from the live row; a category's name.
+- D-1355 A family category RESTORED or RETURNED whose code another category after the plan holds is `KEY_COLLISION`;
+  a removal is KEPT while a `family_record` row after the plan (soft-deleted too: `family_record`'s foreign key
+  `(ledger_id, category_id)`) or any posting (`posting.category_id`, ON DELETE RESTRICT) uses it.
+- D-1356 Blockers as 15.4's table; a record frozen now gets FAMILY_RECORD_FROZEN only; one per record, code and member;
+  HISTORY_INCONSISTENT gives zero counts and keeps the budget in `atRevisions`; FAMILY_PENDING_CHANGES whenever he has
+  pending changes there.
+- D-1357 (manager) The choices of part b:
+  1. `recalculated` compares the shares member by member, shares of 0 aside; a member of the target with a share of 0
+     who is no longer ACTIVE takes no part (`family_share_check_member` would refuse their row).
+  2. Replaced by D-1358.
+  3. FAMILY_PENDING_CHANGES reads "Accept the 1 pending change in 'Home' first" for one, as `PendingChangesException`.
+  4. Placement: `FamilyRecordRules` (package-private) and `FamilyRestorePlanner` in `ledger.family`; `RestorePlanner`
+     depends on `FamilyRestorePlanner` (as `SnapshotService` on `FamilySwitch`); nothing added to `PERSON_LEVEL`.
+  5. A category's posting uses count every posting, the derived FAMILY_* ones too: with acceptance on, another
+     member's entries are posted again only at his Accept and may still name the old category.
+  6. As an edit, the record's guests come from the live record; a target share before a member's join date is
+     FAMILY_JOINED_AFTER under EQUAL too (`resplit` would drop them silently), and a target share member who left is
+     FAMILY_MEMBER_NOT_ACTIVE.
+  7. Replaced by D-1358.
+  8. FAMILY_SIDE_PLACED covers a side on its member's own account (not system-owned) that is another member's, or his
+     own non-recording side of a settlement, when the plan removes the record or changes its type, date, amount,
+     currency, payer or payee; a category, comment or split change leaves it.
+- D-1358 (manager, review of part b) The preview follows D-1312 for every member: a record's paying member (an
+  expense's or income's payer, a settlement's recorder who is a side) with an account, ACTIVE and posted on its date,
+  whose payment has no live link now (or a RETURNED record) goes to "paid later", whoever that member is; no blocker.
+  `paymentLater` counts one per such record, and the plan's change says `later`. **Part c must amend "post reused
+  unchanged" (D-1329):** today `FamilyPostingService.post` honours `Later` for the acting member only and throws
+  "payment … is missing" for another member's payment without a link, so part c lets a restore post another member's
+  gone payment to their "paid later", as `join` does. Create and update keep their behaviour.

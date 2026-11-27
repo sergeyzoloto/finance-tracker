@@ -1,15 +1,15 @@
 package com.example.financetracker.ledger.family;
 
+import static com.example.financetracker.ledger.family.FamilyRecordRules.*;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,9 +33,7 @@ import com.example.financetracker.ledger.family.FamilyChangeView.Change;
 import com.example.financetracker.ledger.family.FamilyRecordView.CategoryRef;
 import com.example.financetracker.ledger.family.FamilyRecordView.MemberRef;
 import com.example.financetracker.ledger.family.FamilyRecordView.ShareView;
-import com.example.financetracker.ledger.family.RecordSplit.ShareInput;
 import com.example.financetracker.ledger.family.ShareSplit.Share;
-import com.example.financetracker.ledger.family.ShareSplit.Weight;
 import com.example.financetracker.ledger.family.posting.FamilyPostingService;
 import com.example.financetracker.ledger.family.posting.FamilyPostingService.OwnPayment;
 import com.example.financetracker.ledger.family.posting.FamilyPostingService.Payment;
@@ -1064,17 +1062,6 @@ public class FamilyRecordService {
                 : "Only the settlement's author or an owner of the family budget can %s".formatted(what);
     }
 
-    /** The member, if they are an ACTIVE member of the family ledger; else a violation with the code. */
-    private static Member active(Map<Long, Member> members, long memberId, String code, List<Violation> violations) {
-        Member member = members.get(memberId);
-        if (member == null || member.status() != MemberStatus.ACTIVE) {
-            violations.add(new Violation(code, memberId,
-                    "Member %d is not an active member of the family budget".formatted(memberId)));
-            return null;
-        }
-        return member;
-    }
-
     // --- The rules ---
 
     private static void requireOwnPersonal(LedgerScope family, LedgerScope personal) {
@@ -1083,67 +1070,14 @@ public class FamilyRecordService {
         }
     }
 
-    private void requireStarted(Ledger ledger, LocalDate date, String type) {
-        if (date.isBefore(ledger.startDate())) {
-            throw new ConflictException(("The family budget starts on %s, and %s can't be dated before its start date")
-                    .formatted(ledger.startDate(), article(type)));
-        }
-    }
-
-    /** What the screens call a record of the type: "expense", "income" or "settlement". */
-    private static String noun(String type) {
-        return switch (type) {
-            case INCOME -> "income";
-            case SETTLEMENT -> "settlement";
-            default -> "expense";
-        };
-    }
-
-    private static String article(String type) {
-        return (type.equals(SETTLEMENT) ? "a " : "an ") + noun(type);
-    }
-
-    /** What the payer of a record of the type did with its amount: "paid" an expense, "received" an income. */
-    private static String paid(String type) {
-        return type.equals(INCOME) ? "received" : "paid";
-    }
-
-    private static String capitalized(String type) {
-        String noun = noun(type);
-        return Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
-    }
-
     private void checkCategory(LedgerScope family, long categoryId, String type, List<Violation> violations) {
-        record Category(String code, String type, boolean archived) {
-        }
-        jdbc.sql("SELECT code, type, archived_at IS NOT NULL AS archived FROM category "
+        Category category = jdbc.sql("SELECT code, type, archived_at IS NOT NULL AS archived FROM category "
                 + "WHERE id = :categoryId AND ledger_id = :ledgerId")
                 .param("categoryId", categoryId).param("ledgerId", family.ledgerId())
                 .query((row, n) -> new Category(row.getString("code"), row.getString("type"),
                         row.getBoolean("archived")))
-                .optional()
-                .ifPresentOrElse(category -> {
-                    if (category.archived()) {
-                        violations.add(new Violation(CATEGORY, null,
-                                "the category %s is archived".formatted(category.code())));
-                    } else if (!category.type().equals(type)) {
-                        violations.add(new Violation(CATEGORY, null,
-                                "the category %s is %s, and %s needs an %s category"
-                                        .formatted(category.code(), category.type(), article(type), type)));
-                    }
-                }, () -> violations.add(new Violation(CATEGORY, null,
-                        "category %d is not a category of the family budget".formatted(categoryId))));
-    }
-
-    private static void checkAmount(BigDecimal amount, String currency, int scale, List<Violation> violations) {
-        if (amount.signum() <= 0) {
-            violations.add(new Violation(AMOUNT, null, "the amount must be above 0"));
-        } else if (amount.stripTrailingZeros().scale() > scale) {
-            violations.add(new Violation(AMOUNT, null, "the amount %s has more decimals than %s has (%d)"
-                    .formatted(amount.toPlainString(), currency, scale)));
-        } else if (amount.precision() - amount.scale() > 15) {
-            violations.add(new Violation(AMOUNT, null, "the amount %s is too large".formatted(amount.toPlainString())));
-        }
+                .optional().orElse(null);
+        categoryViolations(category, categoryId, type, violations);
     }
 
     /**
@@ -1385,35 +1319,6 @@ public class FamilyRecordService {
 
     // --- Currencies (D-45, D-87; ADR 0004) ---
 
-    /**
-     * The paying side (D-87): what went from or into the account of the payer, the receiver or a settlement's recorder,
-     * in that account's currency, as {@code original_amount} and {@code original_currency} hold it. It is the record's
-     * amount in the record's currency, unless it is on an account in another currency, with the amount entered
-     * ({@code ENTERED}); a record converted at a rate before V11 keeps its rate and source (D-13).
-     */
-    private record Side(BigDecimal amount, String currency, BigDecimal rate, String source, LocalDate rateDate) {
-
-        static Side of(BigDecimal amount, String currency) {
-            return new Side(amount, currency, null, null, null);
-        }
-
-        static Side entered(BigDecimal amount, String currency) {
-            return new Side(amount, currency, null, "ENTERED", null);
-        }
-    }
-
-    private static Side sideOf(RecordRow record) {
-        return new Side(record.originalAmount(), record.originalCurrency(), record.rate(), record.rateSource(),
-                record.rateDate());
-    }
-
-    private static boolean sameSide(Side one, Side other) {
-        return one.amount().compareTo(other.amount()) == 0 && one.currency().equals(other.currency())
-                && Objects.equals(one.source(), other.source()) && Objects.equals(one.rateDate(), other.rateDate())
-                && (one.rate() == null ? other.rate() == null
-                        : other.rate() != null && one.rate().compareTo(other.rate()) == 0);
-    }
-
     /** The paying side alone: it changes neither the record's version nor its journal (D-16). */
     private void updateSide(LedgerScope family, long recordId, Side side, boolean refund) {
         jdbc.sql("""
@@ -1425,15 +1330,6 @@ public class FamilyRecordService {
                 .param("rate", side.rate()).param("source", side.source()).param("rateDate", side.rateDate())
                 .param("recordId", recordId).param("ledgerId", family.ledgerId())
                 .update();
-    }
-
-    /** Which way a side's money went: "from" the account that paid, "into" the one that received. */
-    private static String way(String type, boolean pays) {
-        return switch (type) {
-            case INCOME -> "into";
-            case SETTLEMENT -> pays ? "from" : "into";
-            default -> "from";
-        };
     }
 
     /** The account's own currency, null if it holds any (an account's default currency is optional). */
@@ -1459,57 +1355,11 @@ public class FamilyRecordService {
     private Side payingSide(LedgerScope personal, Payment payment, BigDecimal amount, String currency,
             BigDecimal accountAmount, String requested, RecordRow before, Long currentAccountId, boolean amountMoves,
             long memberId, List<Violation> violations, String type, String way) {
-        if (payment instanceof FamilyPostingService.OwnAccount own) {
-            String accountDefault = accountCurrency(personal, own.accountId());
-            Side current = before == null ? null : sideOf(before);
-            boolean sameAccount = current != null && currentAccountId != null && currentAccountId == own.accountId();
-            // The paying currency: as named; else on the same account the one chosen before, when it isn't the
-            // default that account then had; else the account's default, else the record's (D-89).
-            String paying;
-            if (requested != null) {
-                paying = requested;
-            } else if (sameAccount && !current.currency().equals(
-                    accountDefault == null ? before.currency() : accountDefault)) {
-                paying = current.currency();
-            } else {
-                paying = accountDefault == null ? currency : accountDefault;
-            }
-            if (paying.equals(currency)) {
-                if (accountAmount != null && accountAmount.compareTo(amount) != 0) {
-                    violations.add(new Violation(ACCOUNT_AMOUNT, memberId, ("your side is in %s, the %s's currency, "
-                            + "so what went %s the account is the %s's amount").formatted(currency, noun(type), way,
-                            noun(type))));
-                }
-                return Side.of(amount, currency);
-            }
-            if (accountAmount == null) {
-                if (sameAccount && !amountMoves && current.currency().equals(paying)) {
-                    return current;
-                }
-                violations.add(new Violation(ACCOUNT_AMOUNT, memberId, ("your side is in %s and the %s in %s: name "
-                        + "the amount that went %s the account").formatted(paying, noun(type), currency, way)));
-                return Side.of(amount, currency);
-            }
-            int before0 = violations.size();
-            checkAmount(accountAmount, paying, ShareSplit.minorUnit(paying), violations);
-            violations.replaceAll(v -> violations.indexOf(v) >= before0 && v.code().equals(AMOUNT)
-                    ? new Violation(ACCOUNT_AMOUNT, memberId, v.message()) : v);
-            return violations.size() > before0 ? Side.of(amount, currency)
-                    : Side.entered(inMinorUnits(accountAmount, paying), paying);
-        }
-        if (accountAmount != null) {
-            violations.add(new Violation(ACCOUNT_AMOUNT, memberId, ("name the amount only with an account of yours in "
-                    + "another currency than the %s's, %s").formatted(noun(type), currency)));
-        } else if (requested != null && !requested.equals(currency)) {
-            violations.add(otherCurrencyWithoutAccount(memberId, type, currency));
-        }
-        return Side.of(amount, currency);
-    }
-
-    /** A paying currency named without an account of the member's: "Specify later" is in the record's currency. */
-    private static Violation otherCurrencyWithoutAccount(long memberId, String type, String currency) {
-        return new Violation(ACCOUNT_AMOUNT, memberId, ("a paying currency other than the %s's, %s, goes only with an "
-                + "account of yours; \"Specify later\" is in %s").formatted(noun(type), currency, currency));
+        // The account's default currency is read here, as before; the rule itself is FamilyRecordRules.side.
+        String accountDefault = payment instanceof FamilyPostingService.OwnAccount own
+                ? accountCurrency(personal, own.accountId()) : null;
+        return side(payment, accountDefault, amount, currency, accountAmount, requested, before, currentAccountId,
+                amountMoves, memberId, violations, type, way);
     }
 
     /** The account the caller's own side of the record is on now; null for "Specify later" or none. */
@@ -1615,352 +1465,14 @@ public class FamilyRecordService {
         }
     }
 
-    /** The amount as the database stores it: a refund's, an expense with a minus, is negative (D-79). */
-    private static BigDecimal signed(BigDecimal magnitude, boolean refund) {
-        return refund ? magnitude.negate() : magnitude;
-    }
-
-    private static BigDecimal inMinorUnits(BigDecimal amount, String currency) {
-        return amount.setScale(ShareSplit.minorUnit(currency), RoundingMode.UNNECESSARY);
-    }
-
-    /** Whether no amount was refused, so that shares can follow from it. */
-    private static boolean amountValid(List<Violation> violations) {
-        return violations.stream().noneMatch(v -> v.code().equals(AMOUNT));
-    }
-
-    private static Violation noAccount(Member payer) {
-        return new Violation(PAYMENT, payer.id(), ("%s has no account, so there is no account of theirs to pay with")
-                .formatted(payer.displayName()));
-    }
-
-    private static Violation notYou(Member payer, String type) {
-        return new Violation(PAYER, payer.id(), ("%s has an account: only they can record what they %s; name "
-                + "yourself, or a member without an account").formatted(payer.displayName(), paid(type)));
-    }
-
-    private static Violation notYourPayment(long payerId, String type) {
-        return new Violation(PAYMENT, payerId, type.equals(INCOME)
-                ? "a private note goes only on your own receipt, and you didn't receive this"
-                : "a private note goes only on your own payment, and you didn't pay this");
-    }
-
-    /**
-     * The shares after a new amount, date or payer, by the record's stored split (D-12, D-14): equal shares among its
-     * members as of the new date, the same percentages, the same member, or the same amounts. Among the members of
-     * equal shares, a member with an account drops out when the date moves before their join date, and comes in when it
-     * moves from before their join date to it or after, so that their share entry appears or goes (D-7); not one who
-     * took a seat, who takes part either way, their part moving between the opening balance and an entry (D-35); a member added
-     * since doesn't come in (D-18: records are never split again for a new member). A new amount of a split by amounts
-     * needs the new amounts with it.
-     */
-    private List<Share> resplit(RecordRow record, Map<Long, ShareRow> old, BigDecimal amount, boolean amountChanged,
-            int scale, LocalDate date, long payerId, Map<Long, Member> members, Set<Long> guests,
-            List<Violation> violations) {
-        List<Member> byJoinDate = members.values().stream()
-                .sorted(Comparator.comparing(Member::joinDate).thenComparing(Member::id)).toList();
-        int before = violations.size();
-        String type = record.type();
-        switch (record.splitMethod()) {
-            case "EQUAL" -> {
-                List<Long> participants = byJoinDate.stream()
-                        .filter(m -> m.status() == MemberStatus.ACTIVE && sharesOn(m, date, guests)
-                                && (old.containsKey(m.id()) || m.hasAccount() && !m.claimedSeat()
-                                        && m.joinDate().isAfter(record.date())))
-                        .map(Member::id).toList();
-                if (participants.isEmpty()) {
-                    violations.add(new Violation(NO_MEMBERS, null, "no active member shares %s of %s"
-                            .formatted(article(type), date)));
-                    return List.of();
-                }
-                return ShareSplit.equal(amount, scale, participants, payerId);
-            }
-            case "PERCENT" -> {
-                List<Weight> weights = new ArrayList<>();
-                for (Member member : byJoinDate) {
-                    ShareRow share = old.get(member.id());
-                    if (share == null) {
-                        continue;
-                    }
-                    int basisPoints = share.basisPoints() == null ? 0 : share.basisPoints();
-                    if (basisPoints > 0 && !sharesOn(member, date, guests)) {
-                        violations.add(joinedAfter(member, date, type));
-                    }
-                    weights.add(new Weight(member.id(), basisPoints, basisPoints));
-                }
-                return violations.size() > before ? List.of() : ShareSplit.percent(amount, scale, weights, payerId);
-            }
-            case "ONE_MEMBER" -> {
-                ShareRow on = old.values().stream().max(Comparator.comparing(ShareRow::amount)).orElseThrow();
-                Member member = members.get(on.memberId());
-                if (!sharesOn(member, date, guests)) {
-                    violations.add(joinedAfter(member, date, type));
-                    return List.of();
-                }
-                return ShareSplit.oneMember(amount, scale, member.id());
-            }
-            case "AMOUNT" -> {
-                if (amountChanged) {
-                    violations.add(new Violation(AMOUNTS_NEEDED, null, ("the %s is split by amounts: send the new "
-                            + "amounts with the new amount").formatted(noun(type))));
-                    return List.of();
-                }
-                List<Share> shares = new ArrayList<>();
-                for (Member member : byJoinDate) {
-                    ShareRow share = old.get(member.id());
-                    if (share == null) {
-                        continue;
-                    }
-                    if (share.amount().signum() > 0 && !sharesOn(member, date, guests)) {
-                        violations.add(joinedAfter(member, date, type));
-                    }
-                    shares.add(new Share(member.id(), share.amount(), null));
-                }
-                return violations.size() > before ? List.of() : shares;
-            }
-            default -> throw new IllegalStateException("Unknown split method " + record.splitMethod());
-        }
-    }
-
-    /**
-     * The shares of the amount (D-12). Shares go to ACTIVE members only, and to a member with an account only for a
-     * record on or after their join date, which is when records are posted to them (D-7, D-18).
-     */
-    private List<Share> split(RecordSplit split, BigDecimal amount, int scale, LocalDate date, long payerId,
-            Ledger ledger, Map<Long, Member> members, Set<Long> guests, List<Violation> violations, String type) {
-        RecordSplit wanted = split == null ? RecordSplit.rule() : split;
-        List<Member> byJoinDate = members.values().stream()
-                .sorted(Comparator.comparing(Member::joinDate).thenComparing(Member::id)).toList();
-        int before = violations.size();
-        switch (wanted.method()) {
-            case RULE -> {
-                if (ledger.splitRule() == SplitRule.EQUAL) {
-                    List<Long> participants = byJoinDate.stream()
-                            .filter(m -> m.status() == MemberStatus.ACTIVE && sharesOn(m, date, guests))
-                            .map(Member::id).toList();
-                    if (participants.isEmpty()) {
-                        violations.add(new Violation(NO_MEMBERS, null, "no active member shares %s of %s"
-                                .formatted(article(type), date)));
-                        return List.of();
-                    }
-                    return ShareSplit.equal(amount, scale, participants, payerId);
-                }
-                List<Weight> weights = new ArrayList<>();
-                for (Member member : byJoinDate) {
-                    if (member.status() == MemberStatus.ACTIVE && member.share() != null) {
-                        if (member.share() > 0 && !sharesOn(member, date, guests)) {
-                            violations.add(joinedAfter(member, date, type));
-                        }
-                        weights.add(new Weight(member.id(), member.share(), member.share()));
-                    }
-                }
-                return violations.size() > before ? List.of() : ShareSplit.percent(amount, scale, weights, payerId);
-            }
-            case PERCENT -> {
-                Map<Long, ShareInput> inputs = inputs(wanted, members, date, guests, violations, true, type);
-                long total = 0;
-                boolean valid = true;
-                for (ShareInput input : inputs.values()) {
-                    if (input.basisPoints() == null || input.basisPoints() < 0 || input.basisPoints() > 10_000) {
-                        violations.add(new Violation(SHARE, input.memberId(), ("%s needs a share from 0 to 10000 "
-                                + "basis points").formatted(name(members, input.memberId()))));
-                        valid = false;
-                    } else {
-                        total += input.basisPoints();
-                    }
-                }
-                if (valid && !inputs.isEmpty() && total != BasisPoints.WHOLE) {
-                    violations.add(FamilyLedgerService.sumNotWhole(total));
-                }
-                if (violations.size() > before) {
-                    return List.of();
-                }
-                List<Weight> weights = byJoinDate.stream().filter(m -> inputs.containsKey(m.id()))
-                        .map(m -> new Weight(m.id(), inputs.get(m.id()).basisPoints(), inputs.get(m.id()).basisPoints()))
-                        .toList();
-                return ShareSplit.percent(amount, scale, weights, payerId);
-            }
-            case AMOUNT -> {
-                Map<Long, ShareInput> inputs = inputs(wanted, members, date, guests, violations, false, type);
-                boolean valid = true;
-                for (ShareInput input : inputs.values()) {
-                    BigDecimal share = input.amount();
-                    if (share == null || share.signum() < 0 || share.stripTrailingZeros().scale() > scale) {
-                        violations.add(new Violation(SHARE, input.memberId(), ("%s needs an amount of 0 or more, with "
-                                + "at most %d decimals").formatted(name(members, input.memberId()), scale)));
-                        valid = false;
-                    }
-                }
-                List<Share> shares = List.of();
-                if (valid && !inputs.isEmpty()) {
-                    try {
-                        shares = ShareSplit.amounts(amount, scale, inputs.values().stream()
-                                .map(input -> new Share(input.memberId(), input.amount(), null)).toList());
-                    } catch (IllegalArgumentException e) {
-                        violations.add(new Violation(AMOUNTS_DONT_ADD_UP, null, e.getMessage()));
-                    }
-                }
-                if (violations.size() > before) {
-                    return List.of();
-                }
-                Map<Long, Share> byMember = new HashMap<>();
-                shares.forEach(share -> byMember.put(share.memberId(), share));
-                return byJoinDate.stream().filter(m -> byMember.containsKey(m.id())).map(m -> byMember.get(m.id()))
-                        .toList();
-            }
-            case ONE_MEMBER -> {
-                Long memberId = wanted.memberId();
-                Member member = memberId == null ? null : members.get(memberId);
-                if (member == null || member.status() != MemberStatus.ACTIVE) {
-                    violations.add(memberId == null
-                            ? new Violation(SHARE, null, "name the member the whole amount is on")
-                            : FamilyLedgerService.notActive(memberId));
-                    return List.of();
-                }
-                if (!sharesOn(member, date, guests)) {
-                    violations.add(joinedAfter(member, date, type));
-                    return List.of();
-                }
-                return ShareSplit.oneMember(amount, scale, memberId);
-            }
-            default -> throw new IllegalArgumentException("Unknown split " + wanted.method());
-        }
-    }
-
-    /** The shares as entered, by member, each of an ACTIVE member who shares records of the date, once. */
-    private static Map<Long, ShareInput> inputs(RecordSplit split, Map<Long, Member> members, LocalDate date,
-            Set<Long> guests, List<Violation> violations, boolean percent, String type) {
-        Map<Long, ShareInput> inputs = new LinkedHashMap<>();
-        Set<Long> reported = new HashSet<>();
-        for (ShareInput input : split.shares()) {
-            Member member = members.get(input.memberId());
-            if (inputs.putIfAbsent(input.memberId(), input) != null) {
-                // The first one counts; the others are reported once.
-                if (reported.add(input.memberId())) {
-                    violations.add(FamilyLedgerService.duplicate(input.memberId()));
-                }
-            } else if (member == null || member.status() != MemberStatus.ACTIVE) {
-                violations.add(FamilyLedgerService.notActive(input.memberId()));
-            } else if (!sharesOn(member, date, guests) && (percent ? input.basisPoints() != null && input.basisPoints() > 0
-                    : input.amount() != null && input.amount().signum() > 0)) {
-                violations.add(joinedAfter(member, date, type));
-            }
-        }
-        if (inputs.isEmpty()) {
-            violations.add(new Violation(SHARE, null, "the shares are missing"));
-        }
-        return inputs;
-    }
-
-    /**
-     * Whether the member takes part in a record of the date (D-18 as amended, D-35, D-39): a member without an account,
-     * and a member who took a seat, in any record from the family ledger's start date (a claim changes nothing about who
-     * takes part, only where the claimer's postings go); a new member and one who returned, in those on or after their
-     * join date. Records are posted to a member with an account only from their join date (FamilyPostingService), so a
-     * claimed seat's part of a record before its claim's date is in their opening balance.
-     */
-    private static boolean joinedBy(Member member, LocalDate date) {
-        return !member.hasAccount() || member.claimedSeat() || !member.joinDate().isAfter(date);
-    }
-
-    /**
-     * Whether the member may have a share of a record of the date: as {@link #joinedBy}, or as one of the record's
-     * {@link #guests}, who keeps their part in it.
-     */
-    private static boolean sharesOn(Member member, LocalDate date, Set<Long> guests) {
-        return joinedBy(member, date) || guests.contains(member.id());
-    }
-
-    /**
-     * The record's members from before their join date (F5, D-18; D-39): members with an account who joined after the
-     * record's date, and who were in it already, as its payer, its receiver or with a share. They stay in it as they
-     * were, through any change that keeps it before their join date: their part of it is in their opening balance, or
-     * for a member who returned in their correction (FamilyPostingService). A member who took a seat takes part in any
-     * record anyway ({@link #joinedBy}, D-35); for them this says only that the record has no payment entry of theirs.
-     * Nobody else with an account comes into a record dated before their join date.
-     */
-    private static Set<Long> guests(RecordRow record, Map<Long, ShareRow> shares, Map<Long, Member> members) {
-        Set<Long> involved = new HashSet<>(shares.keySet());
-        involved.add(record.payerId());
-        if (record.payeeId() != null) {
-            involved.add(record.payeeId());
-        }
-        Set<Long> guests = new HashSet<>();
-        for (long memberId : involved) {
-            Member member = members.get(memberId);
-            if (member != null && member.hasAccount() && member.joinDate().isAfter(record.date())) {
-                guests.add(memberId);
-            }
-        }
-        return guests;
-    }
-
-    /** A member's own part of a record dated before they took their seat, which no entry of theirs holds (D-18). */
-    private static Violation beforeJoining(Member member, String type) {
-        return new Violation(PAYMENT, member.id(), ("this %s is dated before %s took their place in the family budget "
-                + "on %s, so it is part of their opening balance and has no account of theirs")
-                .formatted(noun(type), member.displayName(), member.joinDate()));
-    }
-
-    private static Violation joinedAfter(Member member, LocalDate date, String type) {
-        return new Violation(JOINED_AFTER, member.id(), "%s joined on %s, after the %s's date %s"
-                .formatted(member.displayName(), member.joinDate(), noun(type), date));
-    }
-
-    /** The split method a record stores (topic D): the rule's EQUAL or, for its custom shares, PERCENT. */
-    private static String method(RecordSplit split, Ledger ledger) {
-        RecordSplit.Method method = split == null ? RecordSplit.Method.RULE : split.method();
-        return switch (method) {
-            case RULE -> ledger.splitRule() == SplitRule.EQUAL ? "EQUAL" : "PERCENT";
-            case PERCENT -> "PERCENT";
-            case AMOUNT -> "AMOUNT";
-            case ONE_MEMBER -> "ONE_MEMBER";
-        };
-    }
-
     /** A record whose payer, or a member with a share, has left or deleted their data is frozen (D-19, D-20). */
     private void requireNotFrozen(LedgerScope family, RecordRow record, Map<Long, Member> members) {
         if (frozen(record, shares(family, List.of(record.id())).getOrDefault(record.id(), Map.of()), members)) {
-            throw new ConflictException(("The %s is frozen: a member it involves has left the family budget or "
-                    + "deleted their data, so nobody can change it").formatted(noun(record.type())));
+            throw new ConflictException(frozenMessage(record.type()));
         }
     }
 
-    private static boolean frozen(RecordRow record, Map<Long, ShareRow> shares, Map<Long, Member> members) {
-        return members.get(record.payerId()).status() != MemberStatus.ACTIVE
-                || record.payeeId() != null && members.get(record.payeeId()).status() != MemberStatus.ACTIVE
-                || shares.values().stream().anyMatch(s -> s.amount().signum() > 0
-                        && members.get(s.memberId()).status() != MemberStatus.ACTIVE);
-    }
-
     // --- Reading and writing ---
-
-    private record Ledger(LocalDate startDate, String baseCurrency, SplitRule splitRule) {
-    }
-
-    /** @param claimedSeat whether the member took a seat by a claim and hasn't left and returned since (D-35, V10) */
-    private record Member(long id, String displayName, MemberStatus status, boolean hasAccount, LocalDate joinDate,
-            Integer share, boolean claimedSeat) {
-    }
-
-    /**
-     * @param categoryId null for a settlement
-     * @param amount the record's amount, in {@code currency} (D-45), above 0: the stored amount of a refund is negative
-     *        and read as its magnitude, with {@code refund} (D-79)
-     * @param originalAmount the paying side, in {@code originalCurrency} (D-87), above 0 likewise
-     * @param payeeId who received a settlement; null otherwise
-     * @param splitMethod null for a settlement
-     */
-    private record RecordRow(long id, String type, LocalDate date, Long categoryId, BigDecimal amount,
-            String currency, String comment,
-            long payerId, Long payeeId, String splitMethod, long authorId, Instant createdAt, long updatedById,
-            Instant updatedAt, int version, BigDecimal originalAmount, String originalCurrency, BigDecimal rate,
-            String rateSource, LocalDate rateDate, boolean refund, Long importedById, Instant importedAt) {
-    }
-
-    private record ShareRow(long memberId, BigDecimal amount, Integer basisPoints, long updatedById,
-            Instant updatedAt) {
-    }
 
     /**
      * The ledger, locked FOR NO KEY UPDATE until the transaction ends (HIST-1: the revision is taken on its row, and two
@@ -2214,11 +1726,6 @@ public class FamilyRecordService {
         }
         Member member = members.get(memberId);
         return new MemberRef(memberId, member == null ? "Former member" : member.displayName());
-    }
-
-    private static String name(Map<Long, Member> members, long memberId) {
-        Member member = members.get(memberId);
-        return member == null ? "Member " + memberId : member.displayName();
     }
 
     private static String text(BigDecimal amount, int scale) {

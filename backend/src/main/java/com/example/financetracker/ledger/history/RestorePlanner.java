@@ -30,6 +30,9 @@ import com.example.financetracker.ledger.domain.LedgerReferences.AccountInfo;
 import com.example.financetracker.ledger.domain.LedgerReferences.CategoryInfo;
 import com.example.financetracker.ledger.domain.LedgerValidator;
 import com.example.financetracker.ledger.domain.PostingLine;
+import com.example.financetracker.ledger.family.FamilyRestorePlanner;
+import com.example.financetracker.ledger.family.FamilySwitch;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -75,9 +78,38 @@ public class RestorePlanner {
     public record Blocker(String recordType, Long recordId, String reason, String message) {
     }
 
-    /** The JSON answer of a preview. */
+    /**
+     * The JSON answer of a preview. {@code counts}, {@code items} and {@code blockers} are the personal ledger's; a book
+     * snapshot's family budgets are in {@code families} and {@code skippedBudgets} (HIST-4 part b, D-1352), and
+     * {@code restorable} is false when any part has a blocker.
+     *
+     * @param atRevisions a snapshot's preview: each ledger's revision now, the personal one included (D-1313); null
+     *        for a version's preview
+     * @param families the family budgets of a book snapshot he is ACTIVE in; null with the family switch off or for a
+     *        snapshot that covers none
+     * @param skippedBudgets those he left (D-1303); null as {@code families}
+     */
     public record Preview(String kind, long atRevision, long targetRevision, boolean restorable,
-            Map<String, Integer> counts, Map<String, List<Item>> items, List<Blocker> blockers) {
+            Map<String, Integer> counts, Map<String, List<Item>> items, List<Blocker> blockers,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Map<Long, Long> atRevisions,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<FamilyRestorePlanner.BudgetPreview> families,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<FamilyRestorePlanner.SkippedBudget> skippedBudgets) {
+
+        /** The personal blockers, then each family budget's: what the restore's 422 lists. */
+        @JsonIgnore
+        public List<Blocker> allBlockers() {
+            List<Blocker> all = new ArrayList<>(blockers);
+            if (families != null) {
+                families.forEach(f -> all.addAll(f.blockers()));
+            }
+            return List.copyOf(all);
+        }
+
+        /** Whether the plan writes any family record or category (blocked or not). */
+        @JsonIgnore
+        public boolean writesFamilyRecords() {
+            return families != null && families.stream().anyMatch(FamilyRestorePlanner.BudgetPreview::writes);
+        }
     }
 
     /**
@@ -112,17 +144,26 @@ public class RestorePlanner {
     private final HistoryJobs jobs;
     private final RecordContents contents;
     private final LedgerAccess access;
+    private final FamilyRestorePlanner families;
+    private final FamilySwitch familySwitch;
 
     RestorePlanner(JdbcClient jdbc, LedgerState state, HistoryJobs jobs, RecordContents contents,
-            LedgerAccess access) {
+            LedgerAccess access, FamilyRestorePlanner families, FamilySwitch familySwitch) {
         this.jdbc = jdbc;
         this.state = state;
         this.jobs = jobs;
         this.contents = contents;
         this.access = access;
+        this.families = families;
+        this.familySwitch = familySwitch;
     }
 
-    /** The plan of restoring a snapshot of the personal ledger (target revision: the snapshot's). */
+    /**
+     * The plan of restoring a snapshot: the personal ledger at the snapshot's revision, and with the family switch on,
+     * each family budget of a book snapshot (HIST-4 part b, D-1351): planned by {@link FamilyRestorePlanner} if he is an
+     * ACTIVE member of it now, else skipped (D-1303). A personal entry that uses a family category is checked against
+     * the family categories after the plan.
+     */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Plan ofSnapshot(LedgerScope scope, long snapshotId) {
         personalOnly(scope);
@@ -134,7 +175,126 @@ public class RestorePlanner {
         for (Key key : changedSince(scope, target)) {
             targets.put(key, latest.get(key));
         }
-        return compute(scope, "SNAPSHOT", target, targets, false);
+        List<FamilyRestorePlanner.BudgetPreview> budgets = null;
+        List<FamilyRestorePlanner.SkippedBudget> skipped = null;
+        Map<Long, Long> atRevisions = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> familyCategories = new HashMap<>();
+        List<BookLedger> rows = familySwitch.enabled() ? bookLedgers(scope, snapshotId) : List.of();
+        if (!rows.isEmpty()) {
+            budgets = new ArrayList<>();
+            skipped = new ArrayList<>();
+            Map<Long, LedgerScope> active = new HashMap<>();
+            access.families(scope.userId()).forEach(f -> active.put(f.ledgerId(), f));
+            for (BookLedger row : rows) {
+                LedgerScope family = active.get(row.ledgerId());
+                if (family == null) {
+                    // D-1303: no data of a budget he left beyond what the snapshot itself reads (its name).
+                    skipped.add(FamilyRestorePlanner.skipped(row.ledgerId(), row.name()));
+                    continue;
+                }
+                FamilyPlan plan = family(family, row);
+                atRevisions.put(family.ledgerId(), plan.head());
+                budgets.add(plan.plan().preview());
+                familyCategories.putAll(plan.plan().categories());
+            }
+        }
+        Plan personal = compute(scope, "SNAPSHOT", target, targets, false, familyCategories);
+        Preview p = personal.preview();
+        Map<Long, Long> revisions = new LinkedHashMap<>();
+        revisions.put(scope.ledgerId(), p.atRevision());
+        revisions.putAll(atRevisions);
+        boolean restorable = p.restorable() && (budgets == null
+                || budgets.stream().allMatch(b -> b.blockers().isEmpty()));
+        Preview book = new Preview(p.kind(), p.atRevision(), p.targetRevision(), restorable, p.counts(), p.items(),
+                p.blockers(), revisions, budgets == null ? null : List.copyOf(budgets),
+                skipped == null ? null : List.copyOf(skipped));
+        return new Plan(book, personal.afterState(), personal.kept(), personal.changes());
+    }
+
+    /** A family budget of a book snapshot: its id, its revision at the snapshot (M) and its name. */
+    private record BookLedger(long ledgerId, long revision, String name) {
+    }
+
+    private record FamilyPlan(long head, FamilyRestorePlanner.Plan plan) {
+    }
+
+    private List<BookLedger> bookLedgers(LedgerScope scope, long snapshotId) {
+        return jdbc.sql("""
+                SELECT sl.ledger_id, sl.revision, l.name
+                FROM snapshot s
+                JOIN snapshot_ledger sl ON sl.snapshot_id = s.id
+                JOIN ledger l ON l.id = sl.ledger_id
+                WHERE s.ledger_id = :l AND s.id = :id
+                ORDER BY sl.ledger_id""")
+                .param("l", scope.ledgerId()).param("id", snapshotId)
+                .query((r, n) -> new BookLedger(r.getLong("ledger_id"), r.getLong("revision"), r.getString("name")))
+                .list();
+    }
+
+    /**
+     * One family budget's plan (D-1308 to D-1314, D-1325): its head, the D-1307 check at the head (the BEFORE_RESTORE
+     * snapshot holds it), who changed each record after M (one grouped statement, D-1354), and the targets (one
+     * DISTINCT ON over the candidates); the rest is {@link FamilyRestorePlanner}'s.
+     */
+    private FamilyPlan family(LedgerScope family, BookLedger row) {
+        long f = family.ledgerId();
+        long m = row.revision();
+        long head = jdbc.sql("SELECT revision FROM ledger WHERE id = :f").param("f", f).query(Long.class).single();
+        Map<RecordType, Long> counts = state.counts(family, head, LedgerState.FAMILY);
+        boolean inconsistent = false;
+        for (RecordType type : LedgerState.FAMILY) {
+            if (jobs.liveIds(type, f).size() != counts.get(type)) {
+                inconsistent = true;
+            }
+        }
+        if (inconsistent) {
+            return new FamilyPlan(head, families.plan(family, row.name(), m, List.of(), true));
+        }
+        record Changed(RecordType type, long id, boolean mine, String other) {
+        }
+        List<Changed> changed = jdbc.sql("""
+                SELECT g.record_type, g.record_id, g.mine,
+                       CASE WHEN g.other IS NULL THEN NULL
+                            WHEN o.id IS NULL OR o.status = 'FORMER' THEN 'Former member'
+                            ELSE o.display_name END AS other_name
+                FROM (SELECT record_type, record_id,
+                             bool_and(actor_member IS NOT DISTINCT FROM :me) AS mine,
+                             -- seq counts one record's versions; each group is one record, so it orders them
+                             (array_agg(actor_member ORDER BY revision DESC, seq DESC)
+                                  FILTER (WHERE actor_member IS NOT NULL AND actor_member <> :me))[1] AS other
+                      FROM record_version
+                      WHERE ledger_id = :f AND revision > :m AND record_type IN ('FAMILY_RECORD', 'FAMILY_CATEGORY')
+                      GROUP BY record_type, record_id) g
+                LEFT JOIN ledger_member o ON o.id = g.other AND o.ledger_id = :f
+                ORDER BY g.record_type, g.record_id""")
+                .param("f", f).param("m", m).param("me", family.memberId())
+                .query((r, n) -> new Changed(RecordType.valueOf(r.getString("record_type")), r.getLong("record_id"),
+                        r.getBoolean("mine"), r.getString("other_name")))
+                .list();
+        Map<Key, Target> targets = new HashMap<>();
+        jdbc.sql("""
+                SELECT DISTINCT ON (v.record_type, v.record_id) v.id, v.record_type, v.record_id, v.op,
+                       v.content::text AS content, v.content_hash
+                FROM record_version v
+                WHERE v.ledger_id = :f AND v.revision <= :m AND v.record_type IN ('FAMILY_RECORD', 'FAMILY_CATEGORY')
+                  AND (v.record_type, v.record_id) IN (SELECT c.record_type, c.record_id FROM record_version c
+                                                       WHERE c.ledger_id = :f AND c.revision > :m
+                                                         AND c.record_type IN ('FAMILY_RECORD', 'FAMILY_CATEGORY'))
+                ORDER BY v.record_type, v.record_id, v.revision DESC, v.seq DESC""")
+                .param("f", f).param("m", m)
+                .query((r, n) -> targets.put(new Key(RecordType.valueOf(r.getString("record_type")),
+                        r.getLong("record_id")), new Target(r.getString("op"), read(r.getString("content")),
+                        r.getBytes("content_hash"), r.getLong("id"))))
+                .list();
+        List<FamilyRestorePlanner.Candidate> candidates = new ArrayList<>();
+        for (Changed c : changed) {
+            Target t = targets.get(new Key(c.type(), c.id()));
+            // A family record's removal keeps its content (deleted set); the planner reads the op and the flag.
+            candidates.add(new FamilyRestorePlanner.Candidate(c.type(), c.id(), c.mine(), c.other(),
+                    t == null ? null : t.op(), t == null ? null : t.content(), t == null ? null : t.hash(),
+                    t == null ? null : t.id()));
+        }
+        return new FamilyPlan(head, families.plan(family, row.name(), m, candidates, false));
     }
 
     /** The plan of restoring one record to its version {@code seq} (target revision: that version's). */
@@ -157,7 +317,7 @@ public class RestorePlanner {
         Target target = target((String) row[1], (String) row[2], (byte[]) row[3], (Long) row[4]);
         Map<Key, Target> targets = new TreeMap<>();
         targets.put(new Key(type, recordId), target);
-        return compute(scope, "VERSION", revision, targets, true);
+        return compute(scope, "VERSION", revision, targets, true, Map.of());
     }
 
     /** Whether a version's operation removes its record (DELETE or ARCHIVE). */
@@ -177,7 +337,12 @@ public class RestorePlanner {
         }
     }
 
-    private Plan compute(LedgerScope scope, String kind, long target, Map<Key, Target> targets, boolean single) {
+    /**
+     * @param familyCategories the family categories a book restore's family part changes: the content after the plan,
+     *        or null for one it removes (D-1314: a personal entry is checked against them)
+     */
+    private Plan compute(LedgerScope scope, String kind, long target, Map<Key, Target> targets, boolean single,
+            Map<Long, Map<String, Object>> familyCategories) {
         long ledger = scope.ledgerId();
         List<Blocker> blockers = new ArrayList<>();
         long atRevision = jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", ledger)
@@ -219,6 +384,13 @@ public class RestorePlanner {
         Map<Long, Set<Key>> derivedRefs = derivedRefs(scope);
         Map<Long, Map<String, Object>> categories = new HashMap<>(live.get(RecordType.CATEGORY));
         categories.putAll(externalCategories(scope));
+        familyCategories.forEach((id, content) -> {
+            if (content == null) {
+                categories.remove(id);
+            } else {
+                categories.put(id, content);
+            }
+        });
 
         // The state after the plan: the live records, with the changed ones replaced by their targets.
         EnumMap<RecordType, Map<Long, Map<String, Object>>> after = new EnumMap<>(RecordType.class);
@@ -391,7 +563,8 @@ public class RestorePlanner {
                 list.add(new Item(key.type().name(), key.id(), referenceCounts.get(key)));
             }
         }
-        return new Preview(kind, atRevision, target, blockers.isEmpty(), counts, items, List.copyOf(blockers));
+        return new Preview(kind, atRevision, target, blockers.isEmpty(), counts, items, List.copyOf(blockers), null,
+                null, null);
     }
 
     private static Map<RecordType, Set<Long>> kept(Map<Key, Outcome> outcomes) {

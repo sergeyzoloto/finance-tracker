@@ -125,14 +125,15 @@ class SnapshotController {
     /** A refused plan: the rules' problem with the preview's blockers, nothing written. */
     @ExceptionHandler(RestoreService.BlockedException.class)
     org.springframework.http.ResponseEntity<ProblemDetail> blocked(RestoreService.BlockedException e) {
-        java.util.List<String> violations = e.preview().blockers().stream().map(RestorePlanner.Blocker::message)
-                .toList();
+        // The personal blockers and every family budget's (HIST-4 part b, D-1352).
+        java.util.List<RestorePlanner.Blocker> blockers = e.preview().allBlockers();
+        java.util.List<String> violations = blockers.stream().map(RestorePlanner.Blocker::message).toList();
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY,
                 "The restore is blocked: " + String.join("; ", violations) + ".");
         problem.setTitle("The ledger's rules are broken");
         problem.setProperty("violations", violations);
         problem.setProperty("restorable", false);
-        problem.setProperty("blockers", e.preview().blockers());
+        problem.setProperty("blockers", blockers);
         problem.setProperty("counts", e.preview().counts());
         return org.springframework.http.ResponseEntity.unprocessableEntity().body(problem);
     }

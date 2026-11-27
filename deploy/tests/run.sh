@@ -1361,6 +1361,16 @@ case_check_files_and_compose() {
   check "HIST-3.expected: Flyway at V21" file_has "$ROOT/deploy/checks/HIST-3.expected" "flyway latest 21 "
   check "HIST-3.expected keeps HIST-2's lines" bash -c \
     "diff <(tail -n +2 '$ROOT/deploy/checks/HIST-2.expected') <(sed -n '2,$(wc -l <"$ROOT/deploy/checks/HIST-2.expected")p' '$ROOT/deploy/checks/HIST-3.expected')"
+  # HIST-4 part a's open point: the key lines of V24 in its expected file.
+  check "HIST-4.expected: Flyway at V24" file_has "$ROOT/deploy/checks/HIST-4.expected" "flyway latest 24 "
+  check "HIST-4.expected keeps HIST-3's lines" bash -c \
+    "diff <(tail -n +2 '$ROOT/deploy/checks/HIST-3.expected') <(sed -n '2,$(wc -l <"$ROOT/deploy/checks/HIST-3.expected")p' '$ROOT/deploy/checks/HIST-4.expected')"
+  check "HIST-4.expected: snapshot_ledger's key" file_has "$ROOT/deploy/checks/HIST-4.expected" \
+    "snapshot_ledger primary key snapshot_id,ledger_id"
+  check "HIST-4.expected: snapshot_ledger is immutable" file_has "$ROOT/deploy/checks/HIST-4.expected" \
+    "trigger snapshot_ledger snapshot_ledger_immutable runs history_immutable"
+  check "HIST-4.expected: a run has a before snapshot or a parent" file_has "$ROOT/deploy/checks/HIST-4.expected" \
+    "restore_run_before_or_parent names before_snapshot_id and parent_run_id true"
   # shellcheck disable=SC2016  # the compose files' own text, not expanded here
   check "production compose: off by default" file_has "$ROOT/deploy/app/docker-compose.yml" \
     '      FAMILY_ACCEPTANCE_ENABLED: ${FAMILY_ACCEPTANCE_ENABLED:-false}'

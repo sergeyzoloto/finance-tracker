@@ -270,6 +270,35 @@ class FamilySwitchOffApiTests extends LedgerApiTest {
     }
 
     /**
+     * HIST-4 part b (D-1351): with the switch off, even a snapshot with a family row (taken while it was on) previews and
+     * restores as a personal one: no family field, atRevisions with the personal ledger alone.
+     */
+    @Test
+    void aBookSnapshotPreviewsAndRestoresAsAPersonalOne() throws IOException {
+        long family = jdbc.sql("""
+                INSERT INTO ledger (type, name, base_currency, split_rule, start_date)
+                VALUES ('SHARED', 'Home', 'EUR', 'EQUAL', DATE '2024-01-01') RETURNING id""").query(Long.class).single();
+        long member = join(family, user, "Owner", "OWNER", java.time.LocalDate.of(2024, 1, 1));
+        long snapshot = body(post(user, "/api/snapshots", "{}"), HttpStatus.CREATED).get("id").asLong();
+        jdbc.sql("INSERT INTO snapshot_ledger (snapshot_id, ledger_id, revision, member_id) VALUES (?, ?, 0, ?)")
+                .params(snapshot, family, member).update();
+        long personal = jdbc.sql("SELECT ledger_id FROM ledger_member WHERE user_sub = ? AND ledger_type = 'PERSONAL'")
+                .param(user).query(Long.class).single();
+
+        JsonNode preview = ok(post(user, "/api/snapshots/" + snapshot + "/restore-preview", "{}"));
+
+        assertThat(preview.has("families")).isFalse();
+        assertThat(preview.has("skippedBudgets")).isFalse();
+        assertThat(preview.get("atRevisions")).hasSize(1);
+        assertThat(preview.get("atRevisions").get(String.valueOf(personal)).asLong())
+                .isEqualTo(preview.get("atRevision").asLong());
+        JsonNode restored = ok(post(user, "/api/snapshots/" + snapshot + "/restore", """
+                {"atRevision": %d}""".formatted(preview.get("atRevision").asLong())));
+        assertThat(jdbc.sql("SELECT count(*) FROM snapshot_ledger WHERE snapshot_id = ?")
+                .param(restored.get("beforeSnapshotId").asLong()).query(Long.class).single()).isZero();
+    }
+
+    /**
      * The demo with the switch off is exactly as before F6c (H1): no family budget, no new field in its answer, the
      * same entries and balances as {@code DemoDataApiTests} counted before the demo family, and the categories that the
      * demo family would bring stay personal.

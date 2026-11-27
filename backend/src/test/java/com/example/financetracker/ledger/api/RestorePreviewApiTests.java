@@ -131,6 +131,29 @@ class RestorePreviewApiTests extends FamilyApiTest {
         assertThat(reasons(preview)).isEmpty();
     }
 
+    /** HIST-4 part b (D-1351, D-1352): a snapshot that covers no family budget answers as in 2b, plus atRevisions. */
+    @Test
+    void aPersonalOnlySnapshotAnswersAsBeforeWithItsRevision() throws IOException {
+        String carol = newUser();
+        ok(get(carol, "/api/accounts"));
+        JsonNode entry = newExpense(carol, "2026-09-10", "5.00", null, "one");
+        long snapshot = snapshot(carol);
+        edit(carol, entry.get("id").asLong(), entry.get("version").asLong(), "changed");
+
+        JsonNode preview = snapshotPreview(carol, snapshot);
+
+        java.util.Set<String> fields = new java.util.TreeSet<>();
+        preview.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactly("atRevision", "atRevisions", "blockers", "counts", "items", "kind",
+                "restorable", "targetRevision");
+        assertThat(preview.get("atRevisions")).hasSize(1);
+        assertThat(preview.get("atRevisions").get(String.valueOf(personalLedger(carol))).asLong())
+                .isEqualTo(revision(personalLedger(carol))).isEqualTo(preview.get("atRevision").asLong());
+        assertThat(outcome(preview, "RESTORED")).isEqualTo(1);
+        // A version's preview is unchanged: no atRevisions.
+        assertThat(versionPreview(carol, "ENTRY", entry.get("id").asLong(), 1).has("atRevisions")).isFalse();
+    }
+
     @Test
     void aPreviewWritesNothing() throws IOException {
         long ledger = personalLedger(alice);

@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-11-27 · HIST-4 book part b: the plan and preview of a book restore
+
+Committed as `HIST-4 part b: plan and preview of a book restore`, the commit that adds this entry.
+
+**Changes**
+- `RestorePlanner.ofSnapshot` reads `snapshot_ledger` and calls the new `FamilyRestorePlanner` for each family budget of the snapshot where the member is ACTIVE: who changed a record (D-1308), the outcomes with the `recalculated` flag (D-1309), family categories, settlements, "paid later" (D-1310 to D-1312) and the blockers of D-1314. A personal entry that uses a family category is checked against the budget's state after the plan.
+- `POST /api/snapshots/{id}/restore-preview` gains `atRevisions`, `families` and `skippedBudgets`; a personal-only snapshot answers as before plus `atRevisions`. With the family switch off no family field is answered.
+- Interim until part c: `POST /api/snapshots/{id}/restore` answers 409 `BOOK_RESTORE_NOT_AVAILABLE` when the plan writes a family record or category; otherwise it restores as before.
+- The record checks of an edit moved to the package-level `FamilyRecordRules`, used by `FamilyRecordService` and the planner (D-1317), with no behaviour change.
+- Tests: new `FamilyRestorePreviewApiTests`, `FamilyRestorePreviewAcceptingApiTests`, `FamilyRestorePreviewStatementsApiTests`, `FamilyRestorePreviewStatementsAcceptingApiTests`; extended `RestorePreviewApiTests`, `FamilySwitchOffApiTests`. `deploy/tests/run.sh` pins lines of `HIST-4.expected`.
+- ADR 0006 sections 15.11 (interim 409) and 15.12 "Part b as built": D-1350 (Sergey: a restored record keeps its own split; the budget's default rule is never applied again), D-1351 to D-1358 (manager). D-1354 corrects D-1308's query, which would have counted a record with a version without an actor as the restorer's own. `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: exit 0, 419 s, `Tests run: 967, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. Preview statements for 10 and for 1,000 family records: 34 and 34 with acceptance off, 35 and 35 with it on.
+- `bash deploy/tests/run.sh check_files_and_compose`: exit 0, 1 passed, 0 failed.
+- Strict review (opus): round 1 REJECTED (another member's gone payment was a blocker, against D-1312; fixed as D-1358); round 2 APPROVED over the whole diff; its five minor points fixed.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0. No UI change, no e2e run.
+
+**Open**
+- Part c: the write. It must let `FamilyPostingService.post` put another member's gone payment on their "paid later" (D-1358; today it throws "payment is missing"), which amends D-1329's "post reused unchanged". It also removes the interim 409.
+- Parts d to f of section 15.
+
 ## 2026-11-26 · HIST-4 book part a: V24 and taking a book snapshot
 
 Committed as `feat(history): book snapshots, V24 and taking the snapshot across family ledgers (HIST-4 book part a)`, the commit that adds this entry.

@@ -113,6 +113,17 @@ public class FamilyPostingService {
     }
 
     /**
+     * A book restore's posting of a record (ADR 0006, 15.13, D-1360), which only {@code RestoreService} passes: the
+     * restorer's own payment goes to "Payments without a specified account" when the plan says {@code later}, else it
+     * stays as {@link Unchanged} keeps it; and a payment of another member that has no entry goes to their "Payments
+     * without a specified account", as a join puts it (D-1312, D-1358), instead of being refused as missing. Any later
+     * posting of a record a restore wrote does the same for a payment with no entry (their Accept, an edit once
+     * acceptance is off); every other record keeps the refusal.
+     */
+    public record Restored(boolean later) implements Payment {
+    }
+
+    /**
      * The caller's own payment for a record they paid, as only they see it (D-16): their entry, and the account they
      * paid with or "Specify later".
      *
@@ -163,6 +174,18 @@ public class FamilyPostingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockLedgers(LedgerScope personal, long familyLedgerId) {
         writer.lockLedgers(personal, familyLedgerId, personal.ledgerId());
+    }
+
+    /**
+     * A book restore's personal ledgers (D-1316): those of every member with an account of each of the budgets, and the
+     * restorer's own, in one pass by ascending id across the budgets, each once per transaction. The caller holds the
+     * budgets' rows and their records already. Locking budget by budget would not give one ascending order.
+     *
+     * @param families the budgets of the restore, as the restorer
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockBook(LedgerScope personal, List<LedgerScope> families) {
+        writer.lockBook(personal, families.stream().map(LedgerScope::ledgerId).toList());
     }
 
     /**
@@ -606,8 +629,13 @@ public class FamilyPostingService {
             return placeholderSide(family, side, recordId, date, placed, placedIn, amounts, later.note(),
                     later.payeeId());
         }
+        if (acting && payment instanceof Restored restored && restored.later()) {
+            return placeholderSide(family, side, recordId, date, placed, placedIn, amounts, null, null);
+        }
         if (existing == null) {
-            if (side.link() == LinkType.PAYMENT) {
+            // A restore's payment with no entry, now or at any later posting of a record a restore wrote (an Accept,
+            // or an edit once acceptance is off), goes to its member's placeholder (D-1360); elsewhere it is refused.
+            if (side.link() == LinkType.PAYMENT && !(payment instanceof Restored) && !restored(family, recordId)) {
                 // A member with an account who pays names how (D-14); the record service asks for it.
                 throw new ConflictException("The payer's payment of record %d is missing".formatted(recordId));
             }
@@ -631,6 +659,14 @@ public class FamilyPostingService {
         }
         return ownSide(family, side, recordId, date, current.accountId(), kept, current.currency(), amounts,
                 current.memo(), current.counterpartyId(), current.payeeId());
+    }
+
+    /** Whether a book restore wrote the record (a version of cause RESTORE in its family ledger, D-1360). */
+    private boolean restored(LedgerScope family, long recordId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT FROM record_version WHERE ledger_id = :familyId AND record_type = 'FAMILY_RECORD'
+                                                           AND record_id = :recordId AND cause = 'RESTORE')""")
+                .param("familyId", family.ledgerId()).param("recordId", recordId).query(Boolean.class).single();
     }
 
     /** A side on its member's own account that someone else's change would rewrite or delete: a bug (D-8, D-28). */

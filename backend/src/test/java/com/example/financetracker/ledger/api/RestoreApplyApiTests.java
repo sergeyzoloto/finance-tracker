@@ -515,7 +515,16 @@ class RestoreApplyApiTests extends FamilyApiTest {
      */
     private MvcTestResult whileTheRestoreHolds(String user, long snapshot, String step, Supplier<MvcTestResult> write,
             CapturedOutput output) throws Exception {
-        long at = ok(post(user, "/api/snapshots/" + snapshot + "/restore-preview", "{}")).get("atRevision").asLong();
+        return whileTheRestoreHolds(user, snapshot, step, write, output,
+                "SELECT % FROM ledger WHERE id = % FOR NO KEY UPDATE");
+    }
+
+    /** As above, the writer waiting in a statement LIKE {@code waitingQuery}. */
+    private MvcTestResult whileTheRestoreHolds(String user, long snapshot, String step, Supplier<MvcTestResult> write,
+            CapturedOutput output, String waitingQuery) throws Exception {
+        // Every ledger's revision at the preview (D-1362): a book with a family budget needs them all.
+        String at = FamilyRestoreApplyApiTests.at(ok(post(user, "/api/snapshots/" + snapshot + "/restore-preview",
+                "{}")));
         CountDownLatch reached = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger restorePid = new AtomicInteger();
@@ -531,12 +540,14 @@ class RestoreApplyApiTests extends FamilyApiTest {
                 }
             }
         });
-        CompletableFuture<MvcTestResult> restore = CompletableFuture.supplyAsync(() -> restoreAt(user, snapshot, at));
+        CompletableFuture<MvcTestResult> restore = CompletableFuture.supplyAsync(() -> post(user,
+                "/api/snapshots/" + snapshot + "/restore", at));
         CompletableFuture<MvcTestResult> writing = null;
         try {
             assertThat(reached.await(30, TimeUnit.SECONDS)).as("the restore reaches " + step).isTrue();
             writing = CompletableFuture.supplyAsync(write);
-            assertThat(waitsOn(restorePid.get())).as("the writer waits on the ledger's row, which the restore holds")
+            assertThat(waitsOn(restorePid.get(), waitingQuery))
+                    .as("the writer waits on the ledger's row, which the restore holds")
                     .isTrue();
             assertThat(writing).isNotDone();
         } finally {
@@ -556,11 +567,11 @@ class RestoreApplyApiTests extends FamilyApiTest {
      * {@code HistoryService.lockLedger}) that the given backend holds. A writer that locked a record row first would
      * wait on that record's row instead, and fail this.
      */
-    private boolean waitsOn(int pid) throws InterruptedException {
+    private boolean waitsOn(int pid, String waitingQuery) throws InterruptedException {
         for (int i = 0; i < 200; i++) {
             if (count("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
                     + "AND ? = ANY(pg_blocking_pids(pid)) "
-                    + "AND query LIKE 'SELECT id FROM ledger WHERE id = % FOR NO KEY UPDATE'", pid) > 0) {
+                    + "AND query LIKE ?", pid, waitingQuery) > 0) {
                 return true;
             }
             Thread.sleep(100);
@@ -721,6 +732,64 @@ class RestoreApplyApiTests extends FamilyApiTest {
         checkHistory(ledgerOf(user));
     }
 
+    // --- A book restore holds the family budget too (HIST-4 part c, D-1316) ------------------------------------------
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void theOtherMembersFamilySaveWaitsForABookRestore(CapturedOutput output) throws Exception {
+        JsonNode record = created(post(alice, uri + "/records", expense("2026-09-10", groceries, "30", kid, "")));
+        long id = record.get("id").asLong();
+        long snapshot = snapshot(alice, "S");
+        ok(patch(alice, uri + "/records/" + id + "?version=" + record.get("version").asLong(), """
+                {"comment": "changed"}"""));
+
+        MvcTestResult saved = whileTheRestoreHolds(alice, snapshot, "family_record:" + id,
+                () -> post(bob, uri + "/records", expense("2026-09-12", groceries, "20.00", kid, "")), output);
+
+        assertThat(saved).hasStatus(HttpStatus.CREATED);
+        checkHistory(family);
+        checkHistory(ledgerOf(alice));
+        checkHistory(ledgerOf(bob));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void theOtherMembersBookRestoreWaitsForABookRestore(CapturedOutput output) throws Exception {
+        JsonNode dads = created(post(bob, uri + "/records", expense("2026-09-11", groceries, "12", kid, "")));
+        JsonNode mine = created(post(alice, uri + "/records", expense("2026-09-10", groceries, "30", kid, "")));
+        long his = snapshot(bob, "His");
+        long snapshot = snapshot(alice, "S");
+        ok(patch(bob, uri + "/records/" + dads.get("id").asLong() + "?version=" + dads.get("version").asLong(), """
+                {"comment": "his"}"""));
+        ok(patch(alice, uri + "/records/" + mine.get("id").asLong() + "?version=" + mine.get("version").asLong(), """
+                {"comment": "mine"}"""));
+        String hisAt = FamilyRestoreApplyApiTests.at(ok(post(bob, "/api/snapshots/" + his + "/restore-preview",
+                "{}")));
+
+        MvcTestResult restored = whileTheRestoreHolds(alice, snapshot, "family_record:" + mine.get("id").asLong(),
+                () -> post(bob, "/api/snapshots/" + his + "/restore", hisAt), output);
+
+        // Her restore moved the budget on since his preview: his is stale, and nothing deadlocked.
+        assertThat(restored).hasStatus(HttpStatus.CONFLICT);
+        checkHistory(family);
+    }
+
+    /** The other member's "delete all my data" waits on the budget's row, which a book restore holds (D-1334, D-1345). */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void theOtherMembersDeleteAllWaitsForABookRestore(CapturedOutput output) throws Exception {
+        JsonNode mine = created(post(alice, uri + "/records", expense("2026-09-10", groceries, "30", kid, "")));
+        long snapshot = snapshot(alice, "S");
+        ok(patch(alice, uri + "/records/" + mine.get("id").asLong() + "?version=" + mine.get("version").asLong(), """
+                {"comment": "mine"}"""));
+
+        MvcTestResult deleted = whileTheRestoreHolds(alice, snapshot, "family_record:" + mine.get("id").asLong(),
+                () -> delete(bob, "/api/me/data"), output, "SELECT id FROM ledger WHERE id IN %FOR UPDATE");
+
+        assertThat(deleted).hasStatus(HttpStatus.NO_CONTENT);
+        checkHistory(family);
+    }
+
     /** A writer that versions a change without locking the ledger's row first, which the application never does. */
     private static final class UnlockedWriter {
         private final HistoryService history;
@@ -768,8 +837,8 @@ class RestoreApplyApiTests extends FamilyApiTest {
         assertThat(reasons).contains("FAMILY_GUARDED");
         Map<String, List<String>> before = dump(alice, ledger);
 
-        JsonNode problem = body(restoreAt(alice, snapshot, preview.get("atRevision").asLong()),
-                HttpStatus.UNPROCESSABLE_ENTITY);
+        JsonNode problem = body(post(alice, "/api/snapshots/" + snapshot + "/restore",
+                FamilyRestoreApplyApiTests.at(preview)), HttpStatus.UNPROCESSABLE_ENTITY);
 
         assertThat(problem.get("restorable").asBoolean()).isFalse();
         assertThat(problem.get("blockers").get(0).get("recordType").asText()).isEqualTo("ENTRY");

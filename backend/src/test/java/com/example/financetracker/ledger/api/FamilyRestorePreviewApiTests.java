@@ -20,8 +20,9 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
  * HIST-4 book snapshots, part b (ADR 0006, 15.4, 15.12; D-1308 to D-1315, D-1350 to D-1356): the preview of a book
  * snapshot plans every family budget of the snapshot he is still ACTIVE in. Each outcome of a family record and a family
  * category, KEPT_OTHER_MEMBER for another member's edit, import or restore and for a version with no actor, a skipped
- * budget, "paid later", the shares recalculated for today's members, each blocker with its exact text, the interim
- * 409 of the restore and a book with no family write restoring as in part 2b, and a preview that writes nothing.
+ * budget, "paid later", the shares recalculated for today's members, each blocker with its exact text, the restore
+ * that now writes the family records (part c, the 409 of part b gone) and a book with no family write restoring its
+ * personal ledger, and a preview that writes nothing.
  * {@link FamilyRestorePreviewAcceptingApiTests} runs them all with acceptance on, and adds FAMILY_PENDING_CHANGES.
  */
 class FamilyRestorePreviewApiTests extends FamilyApiTest {
@@ -156,6 +157,9 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
                         1, ?, ?, ?)""")
                 .param(family).param(type.name()).param(id).param(family).param(type.name()).param(id).param(family)
                 .param(op).param(text).param(text).param(actorKind).param(actor).param(cause).update();
+        if (type == RecordType.FAMILY_RECORD) {
+            stampCounters(family, id);
+        }
     }
 
     /** A book snapshot written with plain SQL at the revisions the test chooses (a cut no real snapshot takes). */
@@ -639,10 +643,9 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
             assertThat(preview.get("atRevisions").get(String.valueOf(family)).asLong()).isEqualTo(revision(family));
             assertThat(preview.get("restorable").asBoolean()).isFalse();
 
-            // No family write, so the restore answers the blockers, the family one included.
-            JsonNode refused = body(post(alice, "/api/snapshots/" + snapshot + "/restore", """
-                    {"atRevision": %d}""".formatted(preview.get("atRevision").asLong())),
-                    HttpStatus.UNPROCESSABLE_ENTITY);
+            // The restore answers the blockers, the family one included.
+            JsonNode refused = body(post(alice, "/api/snapshots/" + snapshot + "/restore",
+                    FamilyRestoreApplyApiTests.at(preview)), HttpStatus.UNPROCESSABLE_ENTITY);
             assertThat(refused.get("restorable").asBoolean()).isFalse();
             assertThat(blockers(refused)).containsExactly(
                     "HISTORY_INCONSISTENT - -: The history of 'Home' doesn't match it yet; try again later");
@@ -701,28 +704,28 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
         assertThat(preview.get("restorable").asBoolean()).isFalse();
     }
 
-    // --- The restore until part c, and a preview that writes nothing ---
+    // --- The restore since part c, and a preview that writes nothing ---
 
+    /** Part c removed the interim 409 (D-1353): the restore writes the family record; its stale check comes first. */
     @Test
-    void aRestoreThatWouldWriteAFamilyRecordIsRefusedUntilPartC() throws IOException {
+    void aRestoreThatWritesAFamilyRecordIsNoLongerRefused() throws IOException {
         JsonNode record = record(alice, "2026-09-10", groceries, "30", kid, "");
         long snapshot = snapshot(alice);
         edit(alice, record, """
                 {"comment": "changed"}""");
         long personal = personalLedger(alice);
-        long snapshots = count("SELECT count(*) FROM snapshot WHERE ledger_id = ?", personal);
+        JsonNode preview = preview(alice, snapshot);
 
-        JsonNode refused = body(post(alice, "/api/snapshots/" + snapshot + "/restore", """
-                {"atRevision": %d}""".formatted(revision(personal))), HttpStatus.CONFLICT);
-
-        assertThat(refused.get("code").asText()).isEqualTo("BOOK_RESTORE_NOT_AVAILABLE");
-        assertThat(refused.get("detail").asText()).isEqualTo("Restoring family records comes in a later version.");
-        assertThat(count("SELECT count(*) FROM snapshot WHERE ledger_id = ?", personal)).isEqualTo(snapshots);
-        assertThat(count("SELECT count(*) FROM restore_run WHERE ledger_id IN (?, ?)", personal, family)).isZero();
-        // Stale first (D-1353).
+        // His personal revision alone doesn't cover the budget the restore writes to (D-1362).
         assertThat(body(post(alice, "/api/snapshots/" + snapshot + "/restore", """
-                {"atRevision": %d}""".formatted(revision(personal) - 1)), HttpStatus.CONFLICT).get("code").asText())
+                {"atRevision": %d}""".formatted(revision(personal))), HttpStatus.CONFLICT).get("code").asText())
                 .isEqualTo("RESTORE_STALE");
+        JsonNode restored = ok(post(alice, "/api/snapshots/" + snapshot + "/restore",
+                FamilyRestoreApplyApiTests.at(preview)));
+
+        assertThat(restored.get("families").get(0).get("counts").get("RESTORED").asInt()).isEqualTo(1);
+        assertThat(ok(get(alice, uri + "/records/" + record.get("id").asLong())).get("comment").isNull()).isTrue();
+        assertThat(count("SELECT count(*) FROM restore_run WHERE ledger_id = ?", family)).isEqualTo(1);
     }
 
     @Test
@@ -736,12 +739,14 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
                 categoryId(alice, "GROCERIES"))));
         long familyRevision = revision(family);
 
-        JsonNode restored = ok(post(alice, "/api/snapshots/" + snapshot + "/restore", """
-                {"atRevision": %d}""".formatted(revision(personalLedger(alice)))));
+        JsonNode restored = ok(post(alice, "/api/snapshots/" + snapshot + "/restore",
+                FamilyRestoreApplyApiTests.at(preview(alice, snapshot))));
 
         assertThat(restored.get("counts").get("RESTORED").asInt()).isEqualTo(1);
+        assertThat(restored.has("families")).isFalse();
         long before = restored.get("beforeSnapshotId").asLong();
-        assertThat(count("SELECT count(*) FROM snapshot_ledger WHERE snapshot_id = ?", before)).isZero();
+        // The BEFORE_RESTORE snapshot covers the book (D-1318); the budget, with nothing written, took no revision.
+        assertThat(count("SELECT count(*) FROM snapshot_ledger WHERE snapshot_id = ?", before)).isEqualTo(1);
         assertThat(revision(family)).isEqualTo(familyRevision);
     }
 

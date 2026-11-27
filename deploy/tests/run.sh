@@ -65,6 +65,7 @@ make_template "$WORK/template9" 9
 make_template "$WORK/template6" 6
 make_template "$WORK/template12" 12
 make_template "$WORK/template13" 13
+make_template "$WORK/template24" 24
 
 # 4510003's scripts, which run OPS-2's deploy (bash reads deploy.sh before the merge), taken from the repository's
 # history: CI's "Deploy scripts" checks out the whole history for this. Without the commit the cases that use them fail.
@@ -170,6 +171,7 @@ EOF
   echo 0 >"$s/fixtures/family_refunds"
   echo 0 >"$s/fixtures/family_credit_payments"
   echo 0 >"$s/fixtures/family_settlement_sides"
+  echo 0 >"$s/fixtures/family_restored_notifications"
   cp "$ROOT/deploy/checks/OPS-1.expected" "$s/fixtures/stage"
   numbers 0 >"$s/fixtures/numbers"
   cp "$HERE/fixtures/check-runs-success.json" "$s/fixtures/ci"
@@ -250,6 +252,11 @@ open(sys.argv[1], "w").write(new.replace(block(new), block(old)))' deploy/app/do
           ;;
         migrations14)
           for f in "$ROOT"/backend/src/main/resources/db/migration/V14__*.sql; do
+            echo "-- placeholder" >"backend/src/main/resources/db/migration/$(basename "$f")"
+          done
+          ;;
+        migrations25)
+          for f in "$ROOT"/backend/src/main/resources/db/migration/V25__*.sql; do
             echo "-- placeholder" >"backend/src/main/resources/db/migration/$(basename "$f")"
           done
           ;;
@@ -1634,6 +1641,40 @@ case_rollback_below_v14() {
   run_rollback "${SHA_D:0:7}"
   check "no count below V14" calls_lack "psql .*l.link_type = 'SETTLEMENT'"
   check "no word of it" out_lacks "settlement sides on an account"
+  rollback_refused "not confirmed"
+}
+
+# HIST-4 part c (D-1370): below V25 while a FAMILY_RESTORED notification exists, which the code before V25 can't read.
+case_rollback_below_v25() {
+  setup_case 24
+  new_target migrations25
+  echo "25 family restored notification true" >"$STUB_STATE/fixtures/flyway"
+  deploy_e
+  [ "$RC" -eq 0 ] || { echo "    setup: the deploy of E failed"; cat "$C/out"; FAILS=$((FAILS + 1)); }
+  : >"$STUB_STATE/calls"
+  cp "$C/state/last-good" "$C/last-good.orig"
+  cp "$C/state/history" "$C/history.orig"
+  fixture family_restored_notifications 2
+  type_at_terminal "ROLLBACK ${SHA_D:0:7}"
+  run_rollback "${SHA_D:0:7}"
+  rollback_refused "production holds 2 FAMILY_RESTORED notifications, and ${SHA_D:0:7} is below V25"
+  check "says what the target would do with them" out_has "the notification list of each of their recipients would answer 500"
+  check "names the way back: a restore" out_has "going back needs a restore from a dump taken before the first of them"
+  check "names the dump preserved before the deploy (D-43)" out_has "the dump taken before HEAD's deploy is preserved as $C/state/runs/"
+  check "counted as the read-only role" calls_have "psql .*kind = 'FAMILY_RESTORED'"
+  fixture family_restored_notifications 0
+  type_at_terminal "no"
+  run_rollback "${SHA_D:0:7}"
+  check "without one it gets to the confirmation" out_has "No FAMILY_RESTORED notification"
+  rollback_refused "not confirmed"
+  # A database below V25: nothing the target can't read, and no such count.
+  echo "24 book snapshots true" >"$STUB_STATE/fixtures/flyway"
+  fixture family_restored_notifications 5
+  : >"$STUB_STATE/calls"
+  type_at_terminal "no"
+  run_rollback "${SHA_D:0:7}"
+  check "no count below V25" calls_lack "psql .*kind = 'FAMILY_RESTORED'"
+  check "no word of it" out_lacks "FAMILY_RESTORED notifications"
   rollback_refused "not confirmed"
 }
 
@@ -3970,7 +4011,7 @@ CASES=(
   acceptance_on_refuses_not_the_last_good_deploy acceptance_failure_prints_the_way_back manual_reconcile_matches_the_runbook check_files_and_compose
   run_names_the_running_revision
   finish_on_an_ops1_run
-  rollback_refusals rollback_wrong_confirmation rollback_rolls_back rollback_below_v7 rollback_below_v11 rollback_below_v13 rollback_below_v14
+  rollback_refusals rollback_wrong_confirmation rollback_rolls_back rollback_below_v7 rollback_below_v11 rollback_below_v13 rollback_below_v14 rollback_below_v25
   old_tags_removed
   pasted_ahead_is_discarded yes_no_asks_again finish_skips_refused_runs newest_line_decides_status
   step_1_3_says_push_first

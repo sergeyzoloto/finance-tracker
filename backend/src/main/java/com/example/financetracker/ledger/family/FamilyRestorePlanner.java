@@ -114,11 +114,14 @@ public class FamilyRestorePlanner {
     }
 
     /**
-     * One record's or category's plan, for the write of part c: the outcome, the target version, the payment the
-     * posting takes (D-1312: {@code later} for "paid later"), and the shares computed for today's members.
+     * One record's or category's plan, which the write applies as it is (D-1317, D-1361): the outcome, the target
+     * version, the payment the posting takes (D-1312: {@code later} for "paid later"), whether the shares moved, and
+     * for a RESTORED or RETURNED record what the record rules computed: today's shares and the paying side.
+     *
+     * @param checked the rules' result for a RESTORED or RETURNED family record; null otherwise
      */
     public record Change(String outcome, Long targetVersionId, Map<String, Object> content, boolean later,
-            boolean recalculated) {
+            boolean recalculated, FamilyRecordRules.Checked checked) {
     }
 
     /**
@@ -128,7 +131,28 @@ public class FamilyRestorePlanner {
      *        content of each RESTORED or RETURNED one, and null for each one the plan removes
      */
     public record Plan(BudgetPreview preview, Map<Long, Map<String, Object>> categories,
-            Map<RecordType, Map<Long, Change>> changes) {
+            Map<RecordType, Map<Long, Change>> changes, int pending, Set<Long> categoryIds) {
+
+        /**
+         * The plan with FAMILY_PENDING_CHANGES when he has pending changes in the budget and the plan writes there, or a
+         * restored personal entry uses one of its categories (D-1359); a budget the restore leaves alone isn't blocked.
+         *
+         * @param usedByPersonal whether a RESTORED or RETURNED personal entry uses a category of the budget
+         */
+        public Plan withPending(boolean usedByPersonal) {
+            if (pending == 0 || !(preview.writes() || usedByPersonal)) {
+                return this;
+            }
+            List<Blocker> blockers = new ArrayList<>();
+            preview.blockers().stream().filter(b -> b.reason().equals(HISTORY_INCONSISTENT)).forEach(blockers::add);
+            blockers.add(new Blocker(null, null, PENDING_CHANGES, "Accept the %d pending %s in '%s' first"
+                    .formatted(pending, pending == 1 ? "change" : "changes", preview.name())));
+            preview.blockers().stream().filter(b -> !b.reason().equals(HISTORY_INCONSISTENT)).forEach(blockers::add);
+            BudgetPreview p = preview;
+            return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
+                    p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
+                    changes, pending, categoryIds);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -162,21 +186,15 @@ public class FamilyRestorePlanner {
             blockers.add(new Blocker(null, null, HISTORY_INCONSISTENT,
                     "The history of '" + name + "' doesn't match it yet; try again later"));
         }
-        // D-1314, literally: acceptance on and changes pending for him in F, whether or not F has writes.
-        if (acceptance.enabled()) {
-            int n = pending.pendingRecords(family, family.memberId()).size();
-            if (n > 0) {
-                blockers.add(new Blocker(null, null, PENDING_CHANGES, "Accept the %d pending %s in '%s' first"
-                        .formatted(n, n == 1 ? "change" : "changes", name)));
-            }
-        }
+        // His pending changes in F (acceptance on): a blocker only where the restore touches F (D-1359, withPending).
+        int pendingCount = acceptance.enabled() ? pending.pendingRecords(family, family.memberId()).size() : 0;
         Map<String, Integer> counts = new LinkedHashMap<>();
         OUTCOMES.forEach(outcome -> counts.put(outcome, 0));
         Map<String, List<Item>> items = new LinkedHashMap<>();
         WRITTEN.forEach(outcome -> items.put(outcome, new ArrayList<>()));
         if (inconsistent) {
             return new Plan(new BudgetPreview(family.ledgerId(), name, counts, items, 0, null, 0, List.of(),
-                    List.copyOf(blockers)), Map.of(), Map.of());
+                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Set.of());
         }
         long me = family.memberId();
 
@@ -283,6 +301,7 @@ public class FamilyRestorePlanner {
         Set<String> seen = new HashSet<>();
         Map<Long, Boolean> recalculated = new HashMap<>();
         Map<Long, Boolean> later = new HashMap<>();
+        Map<Long, Checked> checkedOf = new HashMap<>();
         int paymentLater = 0;
         for (Map.Entry<Key, String> change : outcomes.entrySet()) {
             Key key = change.getKey();
@@ -323,8 +342,10 @@ public class FamilyRestorePlanner {
             if (target == null) {
                 continue;
             }
-            // D-1312, D-1358: RETURNED, or RESTORED with the paying member's entry gone, goes to "paid later",
-            // whoever that member is.
+            // D-1312, D-1358, D-1365: the paying member's payment with no entry now goes to "paid later", whoever that
+            // member is; a RETURNED record has none once its deletion is posted. One that still has an entry (another
+            // member's, with acceptance on, whose Accept of the deletion is still to come) keeps it: the restore posts
+            // only the restorer then, and their Accept finds it where it is.
             Long payingMember = target.type().equals(SETTLEMENT)
                     ? (target.authorId() == target.payerId() || Objects.equals(target.authorId(), target.payeeId())
                             ? target.authorId() : null)
@@ -335,7 +356,7 @@ public class FamilyRestorePlanner {
                     && !payer.joinDate().isAfter(target.date());
             boolean linked = payingMember != null && recordLinks.stream()
                     .anyMatch(l -> l.memberId() == payingMember);
-            boolean goesLater = posted && (outcome.equals("RETURNED") || !linked);
+            boolean goesLater = posted && !linked;
             later.put(id, goesLater);
             if (goesLater) {
                 paymentLater++;
@@ -348,6 +369,7 @@ public class FamilyRestorePlanner {
                             (String) category.get("type"), Boolean.TRUE.equals(category.get("archived"))),
                     me, own != null && !own.systemOwned() && ownSide(own, live.row())
                             ? own.accountId() : null, own == null ? null : own.accountDefault(), goesLater);
+            checkedOf.put(id, checked);
             for (Violation violation : checked.violations()) {
                 blocker(blockers, seen, id, violation, members, categoryId, category);
             }
@@ -404,14 +426,17 @@ public class FamilyRestorePlanner {
                 kept.add(new KeptItem(key.type().name(), key.id(), label(key, records, liveCategories, candidate),
                         candidate.otherMember()));
             }
+            boolean record = key.type() == RecordType.FAMILY_RECORD;
             changes.get(key.type()).put(key.id(), new Change(outcome, candidate.targetVersionId(),
-                    candidate.targetContent(), key.type() == RecordType.FAMILY_RECORD
-                            && Boolean.TRUE.equals(later.get(key.id())), moved));
+                    candidate.targetContent(), record && Boolean.TRUE.equals(later.get(key.id())), moved,
+                    record ? checkedOf.get(key.id()) : null));
         }
         BudgetPreview preview = new BudgetPreview(family.ledgerId(), name, counts, items, paymentLater,
                 paymentLater > 0 ? PAYMENT_LATER_NOTE : null, recalculatedCount, List.copyOf(kept),
                 List.copyOf(blockers));
-        return new Plan(preview, categoryChanges, changes);
+        Set<Long> categoryIds = new HashSet<>(liveCategories.keySet());
+        categoryIds.addAll(categoryChanges.keySet());
+        return new Plan(preview, categoryChanges, changes, pendingCount, Set.copyOf(categoryIds));
     }
 
     // --- In memory ---

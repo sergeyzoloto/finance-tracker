@@ -160,6 +160,8 @@ psql_call() {
       # rollback.sh's count of the settlement sides an image before V14 can't post again (D3b: D-148, D-71).
       *"l.link_type = 'SETTLEMENT'"*) f=$(next_fixture family_settlement_sides) ;;
       *"p.counterparty_id IS NOT NULL"*) f=$(next_fixture family_credit_payments) ;;
+      # rollback.sh's count of the notifications an image before V25 can't read (HIST-4 part c, D-1370).
+      *"kind = 'FAMILY_RESTORED'"*) f=$(next_fixture family_restored_notifications) ;;
       *app.family_record*) f=$(next_fixture family_records) ;;
       *) echo "docker stub: unknown query: $args" >&2; exit 99 ;;
     esac

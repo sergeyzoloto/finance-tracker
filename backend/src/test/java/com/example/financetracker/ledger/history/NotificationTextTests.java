@@ -19,6 +19,8 @@ class NotificationTextTests {
                 .isEqualTo("Former member left the family budget");
         assertThat(NotificationText.of("SEAT_CLAIMED", "Sam", null))
                 .isEqualTo("Sam took their place in the family budget");
+        assertThat(NotificationText.of("FAMILY_RESTORED", "Mum", 3))
+                .isEqualTo("Mum restored their records in the family budget");
         assertThat(NotificationText.of("MEMBER_JOINED", null, null)).isEqualTo("Someone joined the family budget");
         for (Notifications.Kind kind : Notifications.Kind.values()) {
             assertThat(NotificationText.of(kind.name(), "A", 2)).doesNotContainPattern("D-\\d");

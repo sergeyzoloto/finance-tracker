@@ -20,7 +20,9 @@
 # when its amount changes, fail on another member's change of it, and refuses to re-post such a payment. And going
 # back below V14 from a database at V14 or later while a settlement's side is on an account that requires a
 # counterparty (D-148) or on FX_EXCHANGE alone (D-71), which D3b's import writes: the code before V14 refuses to post
-# such a side again.
+# such a side again. And going back below V25 from a database at V25 or later while a notification of kind
+# FAMILY_RESTORED exists (HIST-4 part c, D-1370): the code before V25 knows no such kind, and its recipient's
+# notification list would answer 500.
 #
 # Like deploy.sh, it is functions only and its last line calls main: the checkout replaces this file while it runs.
 # The test variables are deploy.sh's (deploy/common.sh).
@@ -180,6 +182,15 @@ cmd_rollback() {
     [ "$sides" = 0 ] \
       || fail "production holds $sides settlement sides on an account that requires a counterparty or on FX_EXCHANGE alone, and ${sha:0:7} is below V14: its writer refuses such a side, so any change of its settlement would fail (D-148, D-71); going back needs a restore from a dump taken before the first of them (deploy/RUNBOOK.md, \"Restore from a backup\"); $(preserved_dump_of "$DR_DIR")"
     say "No settlement side on an account that requires a counterparty or on FX_EXCHANGE alone: the code before V14 posts every side as it is."
+  fi
+  if [[ $db_version =~ ^[0-9]+$ ]] && [ "$db_version" -ge 25 ] && [ "$target_max" -lt 25 ]; then
+    # HIST-4 part c (D-1370): a book restore tells the other members with FAMILY_RESTORED; the code before V25 builds a
+    # notification's text from its kind and refuses one it doesn't know, so its recipient's list would answer 500.
+    restored=$(sql_query "SELECT count(*) FROM app.notification WHERE kind = 'FAMILY_RESTORED'") \
+      || fail "could not count the FAMILY_RESTORED notifications"
+    [ "$restored" = 0 ] \
+      || fail "production holds $restored FAMILY_RESTORED notifications, and ${sha:0:7} is below V25: it knows no such kind, so the notification list of each of their recipients would answer 500 (D-1370); going back needs a restore from a dump taken before the first of them (deploy/RUNBOOK.md, \"Restore from a backup\"); $(preserved_dump_of "$DR_DIR")"
+    say "No FAMILY_RESTORED notification: the code before V25 reads every notification as it is."
   fi
 
   heading "5. Confirmation"

@@ -363,6 +363,20 @@ mutation_in rollback.sh "count the settlement sides only from V15 on" \
   '[ "$db_version" -ge 15 ] && [ "$target_max" -lt 14 ]' \
   rollback_below_v14
 
+# HIST-4 part c (D-1370): rollback.sh's refusal below V25 removed, let through, or counted only from V26.
+mutation_in rollback.sh "drop the refusal below V25" \
+  'if [[ $db_version =~ ^[0-9]+$ ]] && [ "$db_version" -ge 25 ] && [ "$target_max" -lt 25 ]; then' \
+  'if false; then' \
+  rollback_below_v25
+mutation_in rollback.sh "let a FAMILY_RESTORED notification through" \
+  '[ "$restored" = 0 ]' \
+  'true' \
+  rollback_below_v25
+mutation_in rollback.sh "count the FAMILY_RESTORED notifications only from V26 on" \
+  '[ "$db_version" -ge 25 ] && [ "$target_max" -lt 25 ]' \
+  '[ "$db_version" -ge 26 ] && [ "$target_max" -lt 25 ]' \
+  rollback_below_v25
+
 # D-1073: the postflight restore test is tried twice; a second FAIL fails the run, a first one alone does not.
 mutation "no retry of the postflight restore test" \
   '  restore_test after soft && { say "Restore test: PASS at the second attempt' \

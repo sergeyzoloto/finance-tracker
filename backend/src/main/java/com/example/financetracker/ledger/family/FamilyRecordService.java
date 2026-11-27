@@ -27,6 +27,7 @@ import com.example.financetracker.ledger.history.Notifications;
 import com.example.financetracker.ledger.history.RecordHistory;
 import com.example.financetracker.ledger.history.RecordHistory.HistoryPage;
 import com.example.financetracker.ledger.history.RecordType;
+import com.example.financetracker.ledger.history.RestoreService;
 import com.example.financetracker.ledger.access.LedgerType;
 import com.example.financetracker.ledger.access.MemberRole;
 import com.example.financetracker.ledger.family.FamilyChangeView.Change;
@@ -512,6 +513,102 @@ public class FamilyRecordService {
         journal(family, recordId, "DELETE", record.currency(), List.of());
         posting.post(family, recordId, new FamilyPostingService.Unchanged());
         notifications.familyChanged(family.ledgerId(), family.memberId());
+    }
+
+    // --- A book restore's writes (ADR 0006, 15.5, 15.13; D-1317, D-1323, D-1324, D-1360, D-1361) ---
+
+    /**
+     * A book restore's RESTORED or RETURNED record: its row and shares as the plan computed them (the target's family
+     * fields, today's shares, the paying side; nothing is decided again here), undeleted, its import columns as D-1323
+     * says (all five NULL, or set, with {@code imported_version} its new version), its RESTORE version (cause RESTORE,
+     * actor the restorer), its last_revision, and its posting with the plan's payment. The caller holds the family
+     * ledger, the record and every member's personal ledger, and has opened the restore's history frame.
+     *
+     * @param family the budget, as the restoring member
+     */
+    HistoryService.RestoreWrite restoreRecord(LedgerScope family, long recordId, FamilyRestorePlanner.Change change) {
+        Map<String, Object> c = change.content();
+        FamilyRecordRules.Checked checked = change.checked();
+        BigDecimal stored = new BigDecimal(String.valueOf(c.get("amount")));
+        boolean refund = stored.signum() < 0;
+        Side side = checked.side();
+        jdbc.sql("DELETE FROM family_share WHERE record_id = :recordId AND ledger_id = :ledgerId")
+                .param("recordId", recordId).param("ledgerId", family.ledgerId()).update();
+        for (Share share : checked.shares() == null ? List.<Share>of() : checked.shares()) {
+            insertShare(family, recordId, share, refund);
+        }
+        String ref = (String) c.get("externalRef");
+        // One statement: the import columns read their values before it (content_hash says whether the row holds them).
+        jdbc.sql("""
+                UPDATE family_record
+                SET type = :type, record_date = :date, category_id = :categoryId, payer_member_id = :payerId,
+                    payee_member_id = :payeeId, original_amount = :original, original_currency = :originalCurrency,
+                    base_amount = :amount, currency = :currency, base_rate = :rate, base_rate_source = :source,
+                    base_rate_date = :rateDate, split_method = :method, comment = :comment, deleted_at = NULL,
+                    deleted_by_member_id = NULL, updated_by_member_id = :memberId, updated_at = now(),
+                    version = version + 1,
+                    external_ref = CAST(:ref AS text),
+                    content_hash = CASE WHEN CAST(:ref AS text) IS NULL THEN NULL
+                                        ELSE coalesce(content_hash, :marker) END,
+                    imported_by_member_id = CASE WHEN CAST(:ref AS text) IS NULL THEN NULL
+                                                 WHEN content_hash IS NULL THEN :memberId
+                                                 ELSE imported_by_member_id END,
+                    imported_at = CASE WHEN CAST(:ref AS text) IS NULL THEN NULL
+                                       WHEN content_hash IS NULL THEN now() ELSE imported_at END,
+                    imported_version = CASE WHEN CAST(:ref AS text) IS NULL THEN NULL ELSE version + 1 END
+                WHERE id = :recordId AND ledger_id = :ledgerId""")
+                .param("type", c.get("type")).param("date", LocalDate.parse(String.valueOf(c.get("date"))))
+                .param("categoryId", asLong(c.get("category"))).param("payerId", asLong(c.get("payer")))
+                .param("payeeId", asLong(c.get("payee"))).param("original", signed(side.amount(), refund))
+                .param("originalCurrency", side.currency()).param("amount", stored)
+                .param("currency", c.get("currency")).param("rate", side.rate()).param("source", side.source())
+                .param("rateDate", side.rateDate()).param("method", c.get("splitMethod"))
+                .param("comment", c.get("comment")).param("memberId", family.memberId()).param("ref", ref)
+                .param("marker", RestoreService.RESTORED_IMPORT_HASH)
+                .param("recordId", recordId).param("ledgerId", family.ledgerId())
+                .update();
+        Map<String, Object> live = history.capture(RecordType.FAMILY_RECORD, family.ledgerId(), recordId)
+                .orElseThrow();
+        HistoryService.RestoreWrite write = history.restored(family.ledgerId(), RecordType.FAMILY_RECORD, recordId,
+                "RESTORE", live, change.targetVersionId());
+        stampRevision(family, recordId);
+        posting.post(family, recordId, new FamilyPostingService.Restored(change.later()));
+        return write;
+    }
+
+    /**
+     * A book restore's DELETED or ARCHIVED record: soft-deleted as {@link #delete} does, with an ARCHIVED one's five
+     * import columns cleared in the same statement (D-1324); its DELETE or ARCHIVE version holds the record as it is
+     * after the write; every member's entries of it go.
+     *
+     * @param archive true for ARCHIVED, false for DELETED (which keeps its import keys)
+     */
+    HistoryService.RestoreWrite removeForRestore(LedgerScope family, long recordId, boolean archive) {
+        jdbc.sql("""
+                UPDATE family_record
+                SET deleted_at = now(), deleted_by_member_id = :memberId, updated_by_member_id = :memberId,
+                    updated_at = now(), version = version + 1""" + (archive ? """
+                    , external_ref = NULL, content_hash = NULL, imported_version = NULL,
+                    imported_by_member_id = NULL, imported_at = NULL""" : "") + """
+
+                WHERE id = :recordId AND ledger_id = :ledgerId""")
+                .param("memberId", family.memberId()).param("recordId", recordId).param("ledgerId", family.ledgerId())
+                .update();
+        Map<String, Object> live = history.capture(RecordType.FAMILY_RECORD, family.ledgerId(), recordId)
+                .orElseThrow();
+        HistoryService.RestoreWrite write = history.restored(family.ledgerId(), RecordType.FAMILY_RECORD, recordId,
+                archive ? "ARCHIVE" : "DELETE", live, null);
+        stampRevision(family, recordId);
+        posting.post(family, recordId, new FamilyPostingService.Unchanged());
+        return write;
+    }
+
+    private static Long asLong(Object value) {
+        return switch (value) {
+            case null -> null;
+            case Number n -> n.longValue();
+            default -> Long.parseLong(value.toString());
+        };
     }
 
     /**

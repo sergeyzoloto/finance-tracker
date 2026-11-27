@@ -951,7 +951,7 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 ## 15. Book snapshots (HIST-4 family part)
 
 Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
-15.12), parts c to f not built. Section 10 holds the
+15.12), part c built (2026-11-27, section 15.13), parts d to f not built. Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -1111,6 +1111,8 @@ member id in F:
   it. RESTORED keeps the payment as it is now (`Unchanged`); RETURNED and a payer whose link is gone post the payment
   as "paid later" (`Later`, the UNSPECIFIED_PAYMENTS account, as `join` does at `FamilyPostingService.java:247-248`), and
   the preview counts them in `paymentLater` with the text "the payment goes to 'paid later'; choose the account again".
+  (Item for the UI part, D-1333, note only: the "paid later" note must say whose payment it is when it includes other
+  members' payments.)
   The payment account is not added to family record versions (D-16, rule 11). A link of another member that is not system-owned is the blocker of D-1311.
 - **D-1313 (manager) The stale check covers every ledger.** The preview answers `atRevisions` (ledger id to revision,
   the personal one included); the restore request sends it back (`{"atRevisions": {...}}`; a personal-only snapshot may
@@ -1120,7 +1122,7 @@ member id in F:
 
   | code | when | message |
   |---|---|---|
-  | `FAMILY_PENDING_CHANGES` | acceptance on and he has pending changes in F (`FamilyAcceptance.java:137-145`) | "Accept the n pending changes in '<budget>' first" |
+  | `FAMILY_PENDING_CHANGES` | acceptance on, he has pending changes in F, and the plan writes to F or a restored personal entry uses a category of F (D-1359; was: whenever he has pending changes in F) | "Accept the n pending changes in '<budget>' first" |
   | `FAMILY_JOINED_AFTER` | a restored record dated before a member's join date gives that member a share or a side | "family record N is dated before <member> joined, so it can't be restored as it was" |
   | `FAMILY_MEMBER_NOT_ACTIVE` | the payer, the payee or a member with a share in the target is no longer ACTIVE (left, removed, FORMER) | "family record N names <member>, who is no longer in the family budget" |
   | `FAMILY_RECORD_FROZEN` | the record is frozen now (`FamilyRecordService.java:1922-1934`) and the plan changes it | "family record N is frozen: a member it involves has left the family budget" |
@@ -1135,6 +1137,7 @@ member id in F:
   target dated on or after it then still is.
   A personal entry that uses a family category is checked against the family part's state after the plan, so a family
   category the plan removes is a `REFERENCE_MISSING` there.
+  (Amended by D-1359, 15.13: FAMILY_PENDING_CHANGES blocks only a budget the restore touches.)
 - **D-1315 (manager; confirmed by the PM) Who may restore.** Any ACTIVE member with an account restores his own book; no owner rule, because
   D-1291 already limits the restore to his own changes. D-1015/D-1030 (owners only) stay for HIST-5's whole-budget
   restore.
@@ -1185,7 +1188,9 @@ member id in F:
 - **D-1321 (manager) Acceptance (D-1295).** Off: `post` posts to every member at once (`only` null). On: the restorer must
   be caught up (blocker D-1314); `post` posts only to him and moves his `accepted_revision`
   (`FamilyPostingService.java:177-192`); the others' records are pending by `last_revision` (D-1159) and their Accept
-  re-posts them from the live record, so nothing new is needed on their side. FAMILY_RESTORED is marked read by their
+  re-posts them from the live record. (Amended by D-1360, 15.13: "nothing new is needed on their side" was wrong; their
+  Accept also puts a payment of theirs that has no entry on their "paid later". FAMILY_PENDING_CHANGES blocks the
+  restorer only where the restore touches, D-1359.) FAMILY_RESTORED is marked read by their
   Accept (D-1167, `Notifications.java:128-133`).
 
 ### 15.6 Undo (point 5)
@@ -1292,7 +1297,7 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
 - **D-1329 (manager) c. The write.** `RestoreService` book path (D-1316 to D-1321): `lockLedger` replaces its `FOR
   UPDATE`; `FamilyRecordService.restoreRecord` and `removeForRestore`; `FamilyPostingService.post` reused unchanged;
   `Notifications.familyRestored`; `NotificationText` row. (Amended by D-1358: `post` must also post another member's gone payment to
-  their "paid later" for a restore.) Tests: new `FamilyRestoreApplyApiTests` with acceptance off and
+  their "paid later" for a restore; as built by D-1360, 15.13.) Tests: new `FamilyRestoreApplyApiTests` with acceptance off and
   on (`AcceptingMode`), every member's books, notifications and runs; extend `RestoreApplyApiTests` (concurrency with the
   other member's save, accept and restore; step hook in the family writes); `FamilyAcceptApiTests` (accepting a
   restore). Tier: targeted, then quick.
@@ -1356,7 +1361,7 @@ Built as D-1327 says, with these choices of the manager and these interim facts:
   Accepted by the PM on 2026-11-26: the case is rare and safe, since one of the two transactions rolls back and
   nothing is half written.
 - The error texts end with a full stop, as `ApiExceptionHandler` writes every `detail`.
-- **Interim since part b, removed by part c (D-1353):** `POST /api/snapshots/{id}/restore` plans the book; a plan
+- **Interim since part b, removed by part c (D-1353; removed 2026-11-27, 15.13):** `POST /api/snapshots/{id}/restore` plans the book; a plan
   with any family outcome RESTORED, RETURNED, DELETED or ARCHIVED (record or category, blocked or not) answers 409
   `BOOK_RESTORE_NOT_AVAILABLE` ("Restoring family records comes in a later version."); otherwise its blockers (the
   family ones included) answer 422, or it restores the personal ledger as in 2b, its BEFORE_RESTORE snapshot still
@@ -1390,7 +1395,7 @@ Decisions (D-1350 to D-1356 given by the task; D-1357 on the manager's, as built
 - D-1352 The JSON as in 15.4's preview: `atRevisions`, `families` [{`ledgerId`, `name`, `counts`, `items`,
   `paymentLater`, `paymentLaterNote`, `recalculated`, `keptOtherMember`, `blockers`}], `skippedBudgets`; the top-level
   counts, items and blockers stay personal, `restorable` covers every part, the 422 lists every part's blockers.
-- D-1353 The interim restore order (15.11).
+- D-1353 The interim restore order (15.11). Removed by part c (15.13): the 409 `BOOK_RESTORE_NOT_AVAILABLE` is gone.
 - D-1354 **Differs from 15.4's SQL:** `bool_and(actor_member IS NOT DISTINCT FROM :me)`, since `bool_and(actor_member
   = :me)` skips NULLs and would count a record with his version and a BASELINE or RECONCILE one as his. `member` of a
   kept record: the display name of the latest other actor after M (no row or FORMER: "Former member"), null when the
@@ -1400,7 +1405,7 @@ Decisions (D-1350 to D-1356 given by the task; D-1357 on the manager's, as built
   `(ledger_id, category_id)`) or any posting (`posting.category_id`, ON DELETE RESTRICT) uses it.
 - D-1356 Blockers as 15.4's table; a record frozen now gets FAMILY_RECORD_FROZEN only; one per record, code and member;
   HISTORY_INCONSISTENT gives zero counts and keeps the budget in `atRevisions`; FAMILY_PENDING_CHANGES whenever he has
-  pending changes there.
+  pending changes there (amended by D-1359: only where the restore touches the budget).
 - D-1357 (manager) The choices of part b:
   1. `recalculated` compares the shares member by member, shares of 0 aside; a member of the target with a share of 0
      who is no longer ACTIVE takes no part (`family_share_check_member` would refuse their row).
@@ -1423,4 +1428,117 @@ Decisions (D-1350 to D-1356 given by the task; D-1357 on the manager's, as built
   `paymentLater` counts one per such record, and the plan's change says `later`. **Part c must amend "post reused
   unchanged" (D-1329):** today `FamilyPostingService.post` honours `Later` for the acting member only and throws
   "payment … is missing" for another member's payment without a link, so part c lets a restore post another member's
-  gone payment to their "paid later", as `join` does. Create and update keep their behaviour.
+  gone payment to their "paid later", as `join` does. Create and update keep their behaviour. (Done by D-1360, 15.13,
+  which also covers the other member's Accept.)
+
+### 15.13 Part c as built (2026-11-27)
+
+`POST /api/snapshots/{id}/restore` performs the whole plan the preview shows, the personal ledger and every family
+budget of the snapshot he is ACTIVE in (switch on), in one READ COMMITTED transaction, in D-1316's order:
+`lockLedger` of each budget by ascending id; per budget its candidate records (a version after M) `FOR UPDATE` by
+ascending id, one statement; the personal ledgers of all members of all those budgets and his own in one ascending pass
+(`FamilyPostingService.lockBook`, `CrossLedgerWriter.lockBook`; a personal-only restore locks just his own, with
+`lockLedger`, which replaces 2b's `FOR UPDATE`); the stale check; `RestorePlanner.ofSnapshot` again under the locks
+(blockers: 422, nothing written); the BEFORE_RESTORE snapshot with one `snapshot_ledger` row per budget of the restore at
+the revisions read under the locks; per budget `FamilyRestoreWriter.write` (records through
+`FamilyRecordService.removeForRestore` and `restoreRecord`, categories as the personal reference records), then the
+personal writes as 2b; the runs, items, events and notifications. The interim 409 `BOOK_RESTORE_NOT_AVAILABLE` is gone
+(D-1353). The write applies the plan as it is and decides nothing again. Order inside a budget: the removed records
+(ARCHIVED frees its import keys); the removed categories' content read, then their codes and the restored ones' freed
+(`~restore~<id>`), the restored and returned categories written; the restored and returned records' import keys freed,
+then each record written (shares, row and the five import columns in one statement, RESTORE version with
+`restored_from`, `last_revision`, posting); the removed categories deleted last.
+
+Answer: today's fields (counts = personal) plus `families` [{`ledgerId`, `runId`, `revision`, `counts`}], left out when
+no budget was written (always with the switch off). Runs: the personal `restore_run` as 2b, its `counts` holding the
+personal outcomes and `family` {ledger id: that budget's counts}; one family run per budget written (kind BOOK,
+`snapshot_id` and `before_snapshot_id` NULL, `parent_run_id` the personal run, `actor_member` his member id,
+`target_revision` M, `counts` the budget's) with an item per written record and category. Events: the personal RESTORE
+event as 2b, plus one per budget written with `ledger_id` = it. Notifications: FAMILY_RESTORED to every other ACTIVE
+member with an account of each budget written, range R..R. A budget with nothing to write takes no revision, run, event
+or notification. Acceptance off: posted to every member at once; on: only the restorer is posted and his counter moves,
+the others accept.
+
+Decisions:
+
+- **D-1359 (chat Claude; confirmed by Sergey)** With acceptance on, FAMILY_PENDING_CHANGES blocks only for a
+  budget the plan writes to (any RESTORED, RETURNED, DELETED or ARCHIVED record or category) or whose family category a
+  RESTORED or RETURNED personal entry uses. A snapshot whose effect is personal-only is not blocked by pending changes
+  elsewhere. The planner still reads the pending records once per budget (D-1325's fixed count);
+  `RestorePlanner.ofSnapshot` adds the blocker after the personal plan (`FamilyRestorePlanner.Plan.withPending`).
+  Amends D-1314, D-1321 and D-1356.
+- **D-1360 (manager)** Amends D-1329 ("post reused unchanged") and carries out D-1358. `FamilyPostingService.Payment`
+  gets the variant `Restored(later)`, which only the restore passes: the restorer's own payment goes to "paid later"
+  when the plan says `later`, else stays as `Unchanged` keeps it; another member's payment with no entry goes to their
+  "paid later" instead of the "payment … is missing" refusal. The same holds at every later posting of a record a
+  restore wrote (the record has a version of cause RESTORE in its family ledger, read only when a payment has no
+  entry): the other member's Accept (with acceptance on the restore posts only the restorer), and any edit once
+  acceptance is switched off, by the payer (with `Unchanged`) or by anyone else. A member who names a payment
+  (`OwnAccount`, `Later`) is posted as named. Every record no restore wrote keeps today's refusal; create, update,
+  delete, settle and import never pass `Restored`. No other posting path gets stuck on a restored record: a delete
+  posts no side, a settlement's side without an entry always went to the placeholder, openings have no payment,
+  join and rejoin name `Later`, and `wouldChange` needs a side on a member's own account, which a restore never
+  writes for another member (D-1365). No API test reaches the old refusal for a record no restore wrote, since the
+  record service always names a payment for a payer with an account.
+- **D-1361 (manager)** `FamilyRestorePlanner.Change` carries the rules' result (`FamilyRecordRules.Checked`: today's
+  shares and the paying side) for a RESTORED or RETURNED record; `restoreRecord` writes them as they are. Amends D-1317.
+- **D-1362 (manager)** The request is `{"atRevisions": {"<ledgerId>": n, …}}` as the preview answers it. `atRevision`
+  alone is accepted only when the restore covers the personal ledger alone (a personal-only snapshot, the switch off, or
+  he left every budget of it). Covering budgets, the key set must equal the ledgers of the restore (personal and
+  budgets) and every revision match, else 409 `RESTORE_STALE` with D-1227's text; a missing `atRevisions` there is
+  stale too. Neither field: 400 (`AT_REVISION_MISSING`). Both: `atRevisions` decides. The family restore route stays 409.
+  `atRevision` alone while a budget is in the restore is 409 `RESTORE_STALE` with "Preview the restore again and send
+  its atRevisions".
+- **D-1363 (manager)** The write's statement count is tested as the preview's (`FamilyRestoreApplyStatementsApiTests`,
+  acceptance off and on): the same fixed set of written records in a budget of 10 and of 1,000 records runs the same
+  number of statements. The write is per written record (D-1325); nothing grows with the budget's total. As built, six
+  written records (three RESTORED, one RETURNED to "paid later", two ARCHIVED) with two KEPT_OTHER_MEMBER ones in a budget
+  of two members with an account and a seat: 383 statements for 10 and for 1,000 records with acceptance off, 303 with it
+  on (only the restorer is posted).
+- **D-1364 (manager)** FAMILY_RESTORED's `changes_count` is the number of records and categories written in that
+  budget; text "{name} restored their records in the family budget". V25 widens V20's CHECK on `notification.kind` to
+  allow it (it didn't: 15.1's "already accepts" was about `Notifications.accepted` only).
+- **D-1365 (manager)** "Paid later" (D-1312, D-1358) is decided by the payment's entry, not by the outcome alone: a
+  paying member who is posted on the target's date and has no live link goes to "paid later"; one who still has a link
+  keeps it, RETURNED included. The difference is reachable with acceptance on only: a RETURNED record whose deletion the
+  other member hasn't accepted yet still has their link; the restore posts only the restorer, and their Accept finds the
+  payment where it is, so the old rule ("RETURNED is always later") made the preview count a "paid later" the books
+  never showed. Permissions keep the dangerous variant out of reach: a record paid by a member with an account is
+  deleted, and its amount changed, only by that member, and a settlement whose other side is placed can't be deleted or
+  have its amount changed (`requireNotPlaced`), so no restore makes another member's Accept meet a moved side on their
+  own account (`wouldChange`).
+- **D-1366 (manager)** `FamilyRecordRules.restoreCheck` keeps another member's paying side (`original_amount`,
+  `original_currency`, rate) as it is when the restore moves neither the record's amount, currency, type, payer nor
+  payee and the payment isn't "paid later", as `updateRecord`'s `changedSide` does for an edit by someone other than the
+  payer. Before, a category- or comment-only restore of a record paid by another member on an account in another
+  currency wrote the record's amount in the record's currency there. His own side keeps part b's rule (kept on its
+  account, moved with the amount); "paid later" and a moved amount give the record's amount in its currency. So a
+  restored record may differ from its target version in the paying side (`original_amount`, `original_currency` and
+  rate are the live ones when nothing moves the sides; the version's content holds none of them, D-87), and an undo
+  likewise gives back the live paying side, not the one before the restore.
+- **D-1367 (manager)** The budget's RESTORE event has `ledger_id` = the budget, no subject, and details `runId` and
+  `counts` (the budget's), without the snapshot's name, which is his own. Today's Activity page builds "Restored a
+  snapshot: n records changed" from it; the wording "<name> restored their records: n records changed" is for the UI
+  part (D-1333). The personal event's `counts` stay the personal outcomes, so its sentence is unchanged.
+- **D-1368 (manager)** V25 (`V25__family_restored_notification.sql`) replaces `notification_kind_check`. Rollback: the
+  image before V25 never writes the kind, but its `NotificationText` refuses a kind it doesn't know, so a recipient's
+  notification list would answer 500 there while a FAMILY_RESTORED row exists; D-1370 refuses that rollback.
+- **D-1370 (manager)** `deploy/rollback.sh` refuses to go back below V25 from a database at V25 or later while
+  `app.notification` holds any row of kind FAMILY_RESTORED, in the style of the V11, V13 and V14 conditions, counted as
+  the read-only role `finance_checks` (a member of `pg_read_all_data`, which reads `app.notification`; `numbers.sql`
+  already counts that table as it). Going back then needs a restore from a dump taken before the first such row. Tested
+  by `deploy/tests/run.sh rollback_below_v25` (refused with rows, through without, no count from a database below V25)
+  and three mutations in `deploy/tests/mutate.sh`; the runbook's "Roll back with rollback.sh" and "Roll an update back"
+  name it. `deploy/checks/HIST-4.*` pin Flyway 24 for HIST-4 part a's deploy and stay as they are; the batch that
+  deploys part c brings its own check files (V25 adds no table, so `numbers.sql` is unchanged).
+- **D-1369 (manager)** If the budgets of the restore differ between the first, unlocked read and the plan under the
+  locks (he left or joined, or a budget was deleted meanwhile): 409 `RESTORE_STALE`, nothing written. A restore writes
+  no `family_record_change` row: the family journal reads the versions (the RESTORE version is its row).
+- **Finding (the posting's accounts).** Posting a restored record uses, in a member's personal ledger, only their debt
+  account and "Payments without a specified account" (derived, never personal records: `DERIVED_RECORD` keeps them out
+  of the personal plan, and the posting creates them when missing), their UNALLOCATED, OPENING_BALANCE and FX_EXCHANGE
+  (system accounts of the starter ledger, which no API renames, archives or deletes, versioned before any snapshot, so
+  the personal plan never removes them), and the accounts their live payment entries already use (which those FAMILY_*
+  entries keep KEPT in the personal plan). A RETURNED record's payment goes to "paid later", never to an account the
+  personal plan removes. So the personal plan, made before the family writes, can't remove an account they start to
+  use; no planner change was needed.

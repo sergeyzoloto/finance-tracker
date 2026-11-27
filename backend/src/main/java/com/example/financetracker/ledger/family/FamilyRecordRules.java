@@ -636,12 +636,20 @@ final class FamilyRecordRules {
             ownSide = target.payerId() == me;
         }
         Side side = Side.of(target.amount(), currency);
+        // The same paying member and the same sides as now: whoever's the paying side is, it stays where it is.
+        boolean sameSides = target.type().equals(live.type()) && target.payerId() == live.payerId()
+                && Objects.equals(target.payeeId(), live.payeeId());
         if (violations.isEmpty() && ownSide && !later && ownAccountId != null) {
             // His own side stays on the account it is on (FamilyPostingService.Unchanged): it follows the record's
             // amount there, as a change of the amount would (keptSide).
             side = amountChanged ? side(new FamilyPostingService.OwnAccount(ownAccountId, null), ownAccountDefault,
                     target.amount(), currency, null, null, live, ownAccountId, true, me, violations, type,
                     way(type, !type.equals(SETTLEMENT) || target.payerId() == me)) : sideOf(live);
+        } else if (!later && !amountChanged && sameSides && !ownSide) {
+            // Another member's paying side, which the record's amount doesn't move: as it is, in its own currency
+            // (D-87), as an edit of the category, split or comment keeps it (changedSide). A move of it is
+            // FAMILY_SIDE_PLACED when it is on their own account; on "paid later" or with no entry it is the record's.
+            side = sideOf(live);
         }
         if (type.equals(SETTLEMENT) || !amountValid(violations)) {
             return new Checked(violations, type.equals(SETTLEMENT) ? List.of() : null, side);

@@ -105,11 +105,6 @@ public class RestorePlanner {
             return List.copyOf(all);
         }
 
-        /** Whether the plan writes any family record or category (blocked or not). */
-        @JsonIgnore
-        public boolean writesFamilyRecords() {
-            return families != null && families.stream().anyMatch(FamilyRestorePlanner.BudgetPreview::writes);
-        }
     }
 
     /**
@@ -117,7 +112,18 @@ public class RestorePlanner {
      * text, and the KEPT records (whose live state stays and differs from the state at N, by design).
      */
     public record Plan(Preview preview, Map<RecordType, Map<Long, String>> afterState,
-            Map<RecordType, Set<Long>> kept, Map<RecordType, Map<Long, Change>> changes) {
+            Map<RecordType, Set<Long>> kept, Map<RecordType, Map<Long, Change>> changes, List<Budget> budgets) {
+    }
+
+    /**
+     * A family budget of a book restore that he is ACTIVE in (HIST-4 part c): its scope (his membership), its revision
+     * at the snapshot (M), its revision now and its plan; the write applies the plan as it is (D-1317, D-1361).
+     */
+    public record Budget(LedgerScope scope, long m, long head, FamilyRestorePlanner.Plan plan) {
+    }
+
+    /** A family budget of a book snapshot that he is ACTIVE in now: his scope there and the snapshot's revision M. */
+    public record BookBudget(LedgerScope scope, long m) {
     }
 
     /**
@@ -175,13 +181,13 @@ public class RestorePlanner {
         for (Key key : changedSince(scope, target)) {
             targets.put(key, latest.get(key));
         }
-        List<FamilyRestorePlanner.BudgetPreview> budgets = null;
+        List<FamilyPlan> planned = null;
         List<FamilyRestorePlanner.SkippedBudget> skipped = null;
         Map<Long, Long> atRevisions = new LinkedHashMap<>();
         Map<Long, Map<String, Object>> familyCategories = new HashMap<>();
         List<BookLedger> rows = familySwitch.enabled() ? bookLedgers(scope, snapshotId) : List.of();
         if (!rows.isEmpty()) {
-            budgets = new ArrayList<>();
+            planned = new ArrayList<>();
             skipped = new ArrayList<>();
             Map<Long, LedgerScope> active = new HashMap<>();
             access.families(scope.userId()).forEach(f -> active.put(f.ledgerId(), f));
@@ -194,12 +200,34 @@ public class RestorePlanner {
                 }
                 FamilyPlan plan = family(family, row);
                 atRevisions.put(family.ledgerId(), plan.head());
-                budgets.add(plan.plan().preview());
+                planned.add(plan);
                 familyCategories.putAll(plan.plan().categories());
             }
         }
         Plan personal = compute(scope, "SNAPSHOT", target, targets, false, familyCategories);
         Preview p = personal.preview();
+        // D-1359: his pending changes block a budget the restore writes to, or whose category a restored personal
+        // entry uses; the categories those entries use are read from the plan's own contents.
+        Set<Long> used = new HashSet<>();
+        personal.changes().get(RecordType.ENTRY).values().stream()
+                .filter(c -> c.outcome() == Outcome.RESTORED || c.outcome() == Outcome.RETURNED)
+                .forEach(c -> postings(c.content()).forEach(posting -> {
+                    Long category = asLong(((Map<?, ?>) posting).get("category"));
+                    if (category != null) {
+                        used.add(category);
+                    }
+                }));
+        List<FamilyRestorePlanner.BudgetPreview> budgets = null;
+        List<Budget> parts = new ArrayList<>();
+        if (planned != null) {
+            budgets = new ArrayList<>();
+            for (FamilyPlan plan : planned) {
+                FamilyRestorePlanner.Plan complete = plan.plan().withPending(plan.plan().categoryIds().stream()
+                        .anyMatch(used::contains));
+                budgets.add(complete.preview());
+                parts.add(new Budget(plan.scope(), plan.m(), plan.head(), complete));
+            }
+        }
         Map<Long, Long> revisions = new LinkedHashMap<>();
         revisions.put(scope.ledgerId(), p.atRevision());
         revisions.putAll(atRevisions);
@@ -208,14 +236,36 @@ public class RestorePlanner {
         Preview book = new Preview(p.kind(), p.atRevision(), p.targetRevision(), restorable, p.counts(), p.items(),
                 p.blockers(), revisions, budgets == null ? null : List.copyOf(budgets),
                 skipped == null ? null : List.copyOf(skipped));
-        return new Plan(book, personal.afterState(), personal.kept(), personal.changes());
+        return new Plan(book, personal.afterState(), personal.kept(), personal.changes(), List.copyOf(parts));
+    }
+
+    /**
+     * The family budgets of a book snapshot that he is ACTIVE in now, by ascending id, with the snapshot's revision of
+     * each (D-1303, D-1316); none with the family switch off. Read without a lock: the restore locks them, then plans.
+     */
+    @Transactional(readOnly = true)
+    public List<BookBudget> bookBudgets(LedgerScope scope, long snapshotId) {
+        personalOnly(scope);
+        if (!familySwitch.enabled()) {
+            return List.of();
+        }
+        Map<Long, LedgerScope> active = new HashMap<>();
+        access.families(scope.userId()).forEach(f -> active.put(f.ledgerId(), f));
+        List<BookBudget> budgets = new ArrayList<>();
+        for (BookLedger row : bookLedgers(scope, snapshotId)) {
+            LedgerScope family = active.get(row.ledgerId());
+            if (family != null) {
+                budgets.add(new BookBudget(family, row.revision()));
+            }
+        }
+        return List.copyOf(budgets);
     }
 
     /** A family budget of a book snapshot: its id, its revision at the snapshot (M) and its name. */
     private record BookLedger(long ledgerId, long revision, String name) {
     }
 
-    private record FamilyPlan(long head, FamilyRestorePlanner.Plan plan) {
+    private record FamilyPlan(LedgerScope scope, long m, long head, FamilyRestorePlanner.Plan plan) {
     }
 
     private List<BookLedger> bookLedgers(LedgerScope scope, long snapshotId) {
@@ -248,7 +298,7 @@ public class RestorePlanner {
             }
         }
         if (inconsistent) {
-            return new FamilyPlan(head, families.plan(family, row.name(), m, List.of(), true));
+            return new FamilyPlan(family, m, head, families.plan(family, row.name(), m, List.of(), true));
         }
         record Changed(RecordType type, long id, boolean mine, String other) {
         }
@@ -294,7 +344,7 @@ public class RestorePlanner {
                     t == null ? null : t.op(), t == null ? null : t.content(), t == null ? null : t.hash(),
                     t == null ? null : t.id()));
         }
-        return new FamilyPlan(head, families.plan(family, row.name(), m, candidates, false));
+        return new FamilyPlan(family, m, head, families.plan(family, row.name(), m, candidates, false));
     }
 
     /** The plan of restoring one record to its version {@code seq} (target revision: that version's). */
@@ -534,7 +584,7 @@ public class RestorePlanner {
                     version == null ? null : version.content()));
         });
         return new Plan(preview(kind, atRevision, target, outcomes, referenceCounts, blockers), toCanonical(after),
-                kept(outcomes), changes);
+                kept(outcomes), changes, List.of());
     }
 
     private static Blocker reference(Key entry, RecordType type, long id) {

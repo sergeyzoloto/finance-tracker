@@ -6,40 +6,51 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Consumer;
 
 import com.example.financetracker.ledger.ConflictException;
+import com.example.financetracker.ledger.InvalidRequestException;
 import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.access.LedgerType;
+import com.example.financetracker.ledger.family.FamilyRestoreWriter;
+import com.example.financetracker.ledger.family.posting.FamilyPostingService;
 import com.example.financetracker.ledger.history.HistoryService.RestoreWrite;
 import com.example.financetracker.ledger.history.RestorePlanner.Change;
 import com.example.financetracker.ledger.history.RestorePlanner.Outcome;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * A snapshot's restore, all or nothing (ADR 0006, 6.3, 6.8, HIST-4 part 2b, D-1009 to D-1011, D-1226 to D-1232): in one
- * READ COMMITTED transaction, the ledger's row FOR UPDATE, the stale check, the plan of {@link RestorePlanner} again,
- * the BEFORE_RESTORE snapshot, one revision, the writes of the plan with their versions, the sync stamps, the run, its
- * items and one RESTORE event. KEPT and UNCHANGED records and every derived row are never written.
+ * A snapshot's restore, all or nothing (ADR 0006, 6.3, 6.8, 15.5, 15.13; HIST-4 parts 2b and c, D-1009 to D-1011,
+ * D-1226 to D-1232, D-1316 to D-1324, D-1359 to D-1366): in one READ COMMITTED transaction, the locks of every ledger of
+ * the book (family budgets, their candidate records, the members' personal ledgers), the stale check, the plan of
+ * {@link RestorePlanner} again, the BEFORE_RESTORE book snapshot, the family writes per budget
+ * ({@link FamilyRestoreWriter}), the personal writes with one revision, the sync stamps, one run per ledger written with
+ * its items, the RESTORE events and the family notifications. KEPT, UNCHANGED and KEPT_OTHER_MEMBER records are never
+ * written, nor any derived row except through a family record's posting.
  */
 @Service
 public class RestoreService {
 
     public static final String STALE = "RESTORE_STALE";
-    /**
-     * Until HIST-4 part c writes family records (ADR 0006, 15.11, D-1353): a plan that writes any family record or
-     * category is refused with this code. Removed by part c.
-     */
-    public static final String BOOK_RESTORE_NOT_AVAILABLE = "BOOK_RESTORE_NOT_AVAILABLE";
     public static final String EVENT = "RESTORE";
+    private static final String STALE_MESSAGE = "The ledger changed since the preview; preview again";
 
-    /** The answer of a restore: the plan's count per outcome. */
-    public record Result(long runId, long revision, long beforeSnapshotId, Map<String, Integer> counts) {
+    /**
+     * The answer of a restore: the personal plan's count per outcome, and with the family switch on each family budget
+     * the restore wrote to (HIST-4 part c, D-1320); {@code families} is null, and left out of the JSON, when none.
+     */
+    public record Result(long runId, long revision, long beforeSnapshotId, Map<String, Integer> counts,
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<FamilyResult> families) {
+    }
+
+    /** One family budget the restore wrote to: its run, the revision it took there and its plan's counts. */
+    public record FamilyResult(long ledgerId, long runId, long revision, Map<String, Integer> counts) {
     }
 
     /** The plan has blockers: nothing was written. */
@@ -72,22 +83,30 @@ public class RestoreService {
     }
 
     private static final Consumer<String> NO_HOOK = step -> { };
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcClient jdbc;
     private final RestorePlanner planner;
     private final SnapshotService snapshots;
     private final HistoryService history;
     private final ActivityLog activity;
+    private final FamilyRestoreWriter families;
+    private final FamilyPostingService posting;
+    private final Notifications notifications;
     /** The test seam (D-1226): called after each row write with its step name; inert unless a test sets it. */
     private volatile Consumer<String> hook = NO_HOOK;
 
     RestoreService(JdbcClient jdbc, RestorePlanner planner, SnapshotService snapshots, HistoryService history,
-            ActivityLog activity) {
+            ActivityLog activity, FamilyRestoreWriter families, FamilyPostingService posting,
+            Notifications notifications) {
         this.jdbc = jdbc;
         this.planner = planner;
         this.snapshots = snapshots;
         this.history = history;
         this.activity = activity;
+        this.families = families;
+        this.posting = posting;
+        this.notifications = notifications;
     }
 
     /** For tests only (D-1226); null puts back the hook that does nothing. */
@@ -98,39 +117,107 @@ public class RestoreService {
     private record Item(RecordType type, long id, Outcome outcome, RestoreWrite write) {
     }
 
+    /** As {@link #restore(LedgerScope, long, Long, Map)} with the personal ledger's revision alone. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result restore(LedgerScope scope, long snapshotId, long atRevision) {
+        return restore(scope, snapshotId, atRevision, null);
+    }
+
+    /**
+     * Restores a snapshot, the whole book (HIST-4 part c, D-1316 to D-1321): the personal ledger and each family budget
+     * of the snapshot he is ACTIVE in, in one READ COMMITTED transaction. The family budgets' rows by ascending id, then
+     * each one's candidate records, then the personal ledgers of all their members and his own by ascending id; the
+     * stale check (D-1313, D-1362); the plan again under the locks (422 for a blocker); the BEFORE_RESTORE book snapshot;
+     * the family writes per budget, then the personal ones; runs, items, events and notifications.
+     *
+     * @param atRevision the personal ledger's revision at the preview; enough only for a restore of the personal
+     *        ledger alone
+     * @param atRevisions each ledger's revision at the preview (the preview's {@code atRevisions}); decides when given
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result restore(LedgerScope scope, long snapshotId, Long atRevision, Map<Long, Long> atRevisions) {
         if (scope.type() != LedgerType.PERSONAL) {
             throw new ConflictException("A family budget has no restores yet", SnapshotService.FAMILY_UNSUPPORTED);
         }
         long ledger = scope.ledgerId();
-        long revision = jdbc.sql("SELECT revision FROM ledger WHERE id = :l FOR UPDATE").param("l", ledger)
-                .query(Long.class).single();
-        // The FOR UPDATE above is this transaction's ledger lock (D-1234, D-1235).
-        history.markLocked(ledger);
         String name = jdbc.sql("SELECT name FROM snapshot WHERE id = :id AND ledger_id = :l")
                 .param("id", snapshotId).param("l", ledger).query(String.class).optional()
                 .orElseThrow(() -> new NotFoundException("Snapshot " + snapshotId + " not found"));
-        if (revision != atRevision) {
-            throw new ConflictException("The ledger changed since the preview; preview again", STALE);
+        if (atRevision == null && atRevisions == null) {
+            throw new InvalidRequestException("Send atRevisions (or atRevision) from the preview", "AT_REVISION_MISSING");
         }
+
+        // 1. to 3. The locks (D-1316): the budgets of the restore, read without a lock, then their rows ascending, each
+        // one's candidate records, and every personal ledger concerned in one ascending pass.
+        List<RestorePlanner.BookBudget> budgets = planner.bookBudgets(scope, snapshotId);
+        for (RestorePlanner.BookBudget budget : budgets) {
+            history.lockLedger(budget.scope().ledgerId());
+        }
+        for (RestorePlanner.BookBudget budget : budgets) {
+            jdbc.sql("""
+                    SELECT r.id FROM family_record r
+                    WHERE r.ledger_id = :f
+                      AND r.id IN (SELECT v.record_id FROM record_version v
+                                   WHERE v.ledger_id = :f AND v.revision > :m AND v.record_type = 'FAMILY_RECORD')
+                    ORDER BY r.id FOR UPDATE""")
+                    .param("f", budget.scope().ledgerId()).param("m", budget.m()).query(Long.class).list();
+        }
+        posting.lockBook(scope, budgets.stream().map(RestorePlanner.BookBudget::scope).toList());
+
+        // 4. The stale check, every ledger at the revision read under its lock (D-1313, D-1362).
+        Map<Long, Long> now = new LinkedHashMap<>();
+        now.put(ledger, revisionOf(scope));
+        budgets.forEach(b -> now.put(b.scope().ledgerId(), revisionOf(b.scope())));
+        if (atRevisions == null && !budgets.isEmpty()) {
+            // His personal revision alone can't say whether his budgets moved (D-1362).
+            throw new ConflictException("Preview the restore again and send its atRevisions", STALE);
+        }
+        boolean stale = atRevisions != null ? !atRevisions.equals(now)
+                : !budgets.isEmpty() || !atRevision.equals(now.get(ledger));
+        if (stale) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
+        }
+
+        // 5. The plan again, under the locks; the budgets it covers must be the ones locked (he joined or left).
         RestorePlanner.Plan plan = planner.ofSnapshot(scope, snapshotId);
-        // Interim until part c (D-1353): the family records aren't written yet, so a plan that would write one is
-        // refused before its blockers; a book plan with no family write restores the personal ledger as in 2b.
-        if (plan.preview().writesFamilyRecords()) {
-            throw new ConflictException("Restoring family records comes in a later version",
-                    BOOK_RESTORE_NOT_AVAILABLE);
+        if (!plan.budgets().stream().map(b -> b.scope().ledgerId()).toList()
+                .equals(budgets.stream().map(b -> b.scope().ledgerId()).toList())) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
         }
         if (!plan.preview().restorable()) {
             throw new BlockedException(plan.preview());
         }
-        // Until HIST-4 part c the restore is personal only: no family budget in its BEFORE_RESTORE snapshot.
-        long before = snapshots.createBeforeRestore(scope, name, revision, Map.of());
+
+        // 6. The BEFORE_RESTORE book snapshot at those revisions, before any write (D-1318).
+        Map<LedgerScope, Long> familyRevisions = new LinkedHashMap<>();
+        budgets.forEach(b -> familyRevisions.put(b.scope(), now.get(b.scope().ledgerId())));
+        long before = snapshots.createBeforeRestore(scope, name, now.get(ledger), familyRevisions);
+
+        // 7. The family writes per budget, then the personal ones.
+        record Family(RestorePlanner.Budget budget, List<FamilyRestoreWriter.Written> written, long revision) {
+        }
+        List<Family> written = new ArrayList<>();
         List<Item> items = new ArrayList<>();
         long taken;
         try (HistoryContext.Frame frame = HistoryContext.open(Cause.RESTORE, scope.userId())) {
+            for (RestorePlanner.Budget budget : plan.budgets()) {
+                List<FamilyRestoreWriter.Written> done = families.write(budget.scope(), budget.plan(), hook);
+                if (!done.isEmpty()) {
+                    written.add(new Family(budget, done, history.revisionTaken(budget.scope().ledgerId())
+                            .orElseThrow()));
+                }
+            }
             taken = history.takeRevision(ledger);
             apply(scope, plan.changes(), items);
+        }
+
+        // 8. Runs, items, events and notifications.
+        Map<String, Object> runCounts = new LinkedHashMap<>(plan.preview().counts());
+        if (!written.isEmpty()) {
+            Map<String, Object> byLedger = new LinkedHashMap<>();
+            written.forEach(w -> byLedger.put(String.valueOf(w.budget().scope().ledgerId()),
+                    w.budget().plan().preview().counts()));
+            runCounts.put("family", byLedger);
         }
         long run = jdbc.sql("""
                 INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
@@ -138,7 +225,48 @@ public class RestoreService {
                 VALUES (:l, 'SNAPSHOT', :s, :target, :r, :before, :member, CAST(:counts AS jsonb)) RETURNING id""")
                 .param("l", ledger).param("s", snapshotId).param("target", plan.preview().targetRevision())
                 .param("r", taken).param("before", before).param("member", scope.memberId())
-                .param("counts", json(plan.preview().counts())).query(Long.class).single();
+                .param("counts", json(runCounts)).query(Long.class).single();
+        insertItems(scope, run, items);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("snapshotId", snapshotId);
+        details.put("name", name);
+        details.put("beforeSnapshotId", before);
+        details.put("runId", run);
+        details.put("counts", plan.preview().counts());
+        activity.log(scope.userId(), null, EVENT, "SNAPSHOT", snapshotId, taken, details);
+
+        List<FamilyResult> results = new ArrayList<>();
+        for (Family family : written) {
+            LedgerScope f = family.budget().scope();
+            Map<String, Integer> counts = family.budget().plan().preview().counts();
+            long familyRun = jdbc.sql("""
+                    INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision,
+                                             before_snapshot_id, actor_member, counts, parent_run_id)
+                    VALUES (:l, 'BOOK', NULL, :target, :r, NULL, :member, CAST(:counts AS jsonb), :parent)
+                    RETURNING id""")
+                    .param("l", f.ledgerId()).param("target", family.budget().m()).param("r", family.revision())
+                    .param("member", f.memberId()).param("counts", json(new LinkedHashMap<>(counts)))
+                    .param("parent", run).query(Long.class).single();
+            insertItems(f, familyRun, family.written().stream()
+                    .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
+            // The budget's Activity: what the restore did there, without the snapshot's name, which is his own.
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("runId", familyRun);
+            event.put("counts", counts);
+            activity.log(scope.userId(), f.ledgerId(), EVENT, null, null, family.revision(), event);
+            notifications.familyRestored(f.ledgerId(), f.memberId(), family.revision(), family.written().size());
+            results.add(new FamilyResult(f.ledgerId(), familyRun, family.revision(), counts));
+        }
+        return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
+    }
+
+    private long revisionOf(LedgerScope ledger) {
+        return jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", ledger.ledgerId()).query(Long.class)
+                .single();
+    }
+
+    /** The run's items; {@code scope} is the run's ledger, as the restorer. */
+    private void insertItems(LedgerScope scope, long run, List<Item> items) {
         for (Item item : items) {
             jdbc.sql("""
                     INSERT INTO restore_item (run_id, record_type, record_id, outcome, replaced_version_id,
@@ -148,14 +276,6 @@ public class RestoreService {
                     .param("o", item.outcome().name()).param("replaced", item.write().replacedVersionId())
                     .param("written", item.write().versionId()).update();
         }
-        Map<String, Object> details = new LinkedHashMap<>();
-        details.put("snapshotId", snapshotId);
-        details.put("name", name);
-        details.put("beforeSnapshotId", before);
-        details.put("runId", run);
-        details.put("counts", plan.preview().counts());
-        activity.log(scope.userId(), null, EVENT, "SNAPSHOT", snapshotId, taken, details);
-        return new Result(run, taken, before, plan.preview().counts());
     }
 
     /** The plan's writes, in an order that keeps every key and reference valid at each statement. */
@@ -353,10 +473,11 @@ public class RestoreService {
         return value == null ? null : value instanceof Number n ? n.longValue() : Long.parseLong(value.toString());
     }
 
-    private static String json(Map<String, Integer> counts) {
-        StringBuilder text = new StringBuilder("{");
-        counts.forEach((k, v) -> text.append(text.length() > 1 ? "," : "").append('"').append(k).append("\":")
-                .append(Objects.requireNonNull(v)));
-        return text.append('}').toString();
+    private static String json(Map<String, ?> counts) {
+        try {
+            return JSON.writeValueAsString(counts);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

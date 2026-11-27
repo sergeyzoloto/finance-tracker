@@ -15986,7 +15986,10 @@ refuses, from a database at V11 or later, a commit below V11 while a family reco
 family budget's main currency (`family_record.currency` other than `ledger.base_currency`, deleted records included):
 the code before V11 reads a record's amount and shares as amounts in the main currency, so it would misread those
 records in its balances, report, posting and integrity check (ADR 0004, "The rollback condition"). That too needs a
-restore, of a dump taken before the first such record. Otherwise every migration is additive (D-22): the previous
+restore, of a dump taken before the first such record. It refuses in the same way a commit below V13 or V14 while
+production holds what those older images can't post (F8d, D3b), and since HIST-4 part c (D-1370) a commit below V25,
+from a database at V25 or later, while a notification of kind FAMILY_RESTORED exists: the code before V25 can't build
+its text, so its recipient's notification list would answer 500. Otherwise every migration is additive (D-22): the previous
 image runs on the newer schema, and Flyway in it ignores the migrations it doesn't know.
 
 It shows what it will do and asks you to type `ROLLBACK` and the commit's first 7 characters. Then it checks out the
@@ -16297,6 +16300,15 @@ for i in $(seq 60); do s=$(docker inspect -f '{{.State.Health.Status}}' finance-
   ```bash
   # On the server (read only)
   cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -A -t -U finance -d finance -c "SELECT count(*) FROM app.family_record r JOIN app.ledger l ON l.id = r.ledger_id WHERE r.currency <> l.base_currency" </dev/null
+  ```
+- **Past V25, only while no notification is of kind FAMILY_RESTORED** (HIST-4 part c, D-1370). The images before V25
+  build a notification's text from its kind and refuse one they don't know, so each recipient's notification list
+  would answer 500. Check it before the block above, on a database at V25 or later; it must print `0`, else going back
+  means restoring a dump taken before the first such notification:
+
+  ```bash
+  # On the server (read only)
+  cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -A -t -U finance -d finance -c "SELECT count(*) FROM app.notification WHERE kind = 'FAMILY_RESTORED'" </dev/null
   ```
 
 To go forward again, leave the detached checkout first, **on the server**:

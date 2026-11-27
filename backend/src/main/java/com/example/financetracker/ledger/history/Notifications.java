@@ -19,8 +19,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class Notifications {
 
-    /** A notification's kind (V20's CHECK). */
-    public enum Kind { FAMILY_CHANGES, FAMILY_IMPORTED, MEMBER_JOINED, MEMBER_LEFT, SEAT_CLAIMED }
+    /** A notification's kind (V20's CHECK, FAMILY_RESTORED since V25). */
+    public enum Kind { FAMILY_CHANGES, FAMILY_IMPORTED, MEMBER_JOINED, MEMBER_LEFT, SEAT_CLAIMED, FAMILY_RESTORED }
 
     /** @param name the member's name now, "Former member" for a FORMER or missing one */
     public record Author(Long memberId, String name) {
@@ -109,6 +109,24 @@ public class Notifications {
             history.revisionTaken(ledgerId).ifPresent(revision ->
                     insert(ledgerId, Kind.FAMILY_IMPORTED, author, author, revision));
         }
+    }
+
+    /**
+     * After a book restore wrote records or categories of the family ledger (ADR 0006, 15.5, D-1320, D-1364), in its
+     * transaction: FAMILY_RESTORED at the revision it took there, counting what it wrote, to every other ACTIVE member
+     * with an account, never the restorer (RECIPIENTS leaves out {@code :actor}, here the restorer). With acceptance on,
+     * their Accept marks it read ({@link #accepted}).
+     */
+    public void familyRestored(long ledgerId, long restorer, long revision, int written) {
+        if (!familyOn) {
+            return;
+        }
+        jdbc.sql("""
+                INSERT INTO notification (ledger_id, recipient_member_id, kind, author_member_id, from_revision,
+                                          to_revision, changes_count)
+                SELECT :ledgerId, r.id, :kind, :author, :revision, :revision, :count FROM (%s) r""".formatted(RECIPIENTS))
+                .param("ledgerId", ledgerId).param("kind", Kind.FAMILY_RESTORED.name()).param("actor", restorer)
+                .param("author", restorer).param("revision", revision).param("count", written).update();
     }
 
     /**

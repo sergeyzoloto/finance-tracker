@@ -75,6 +75,20 @@ abstract class FamilyApiTest extends LedgerApiTest {
                 amount, payment, payer, split == null ? "" : ", \"split\": " + split);
     }
 
+    /**
+     * After a version a test wrote with plain SQL at the family budget's revision now: the record's acceptance counters
+     * moved to that revision too, as the app's own writes leave them (V21's backfill: last_revision and every attached
+     * link's posted_revision are the record's latest version's revision), so that no counter stays behind in the shared
+     * database for another class (AcceptanceReconcileApiTests) to meet.
+     */
+    protected static void stampCounters(long family, long record) {
+        rawSql(("DO $$ BEGIN UPDATE family_record SET last_revision = (SELECT revision FROM ledger WHERE id = %d) "
+                + "WHERE id = %d AND ledger_id = %d; PERFORM set_config('app.writer', 'family-posting', true); "
+                + "UPDATE family_entry_link SET posted_revision = (SELECT revision FROM ledger WHERE id = %d) "
+                + "WHERE family_ledger_id = %d AND record_id = %d; END $$").formatted(family, record, family, family,
+                family, record));
+    }
+
     protected JsonNode created(MvcTestResult result) throws IOException {
         return body(result, HttpStatus.CREATED);
     }

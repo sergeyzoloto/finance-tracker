@@ -3,6 +3,36 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-11-27 · HIST-4 book part c: the write of a book restore
+
+Committed as `HIST-4 part c: the write of a book restore`, the commit that adds this entry.
+
+**Changes**
+- `POST /api/snapshots/{id}/restore` writes the whole plan of the preview in one `READ COMMITTED` transaction: the personal ledger, family records, family categories, settlements and "paid later", in D-1316's lock order, with the book `BEFORE_RESTORE` snapshot, one run per ledger written, activity events and `FAMILY_RESTORED` notifications. The interim 409 `BOOK_RESTORE_NOT_AVAILABLE` is removed. New `FamilyRestoreWriter`; `FamilyRecordService.restoreRecord` and `removeForRestore`; `FamilyPostingService.lockBook`.
+- The request takes `atRevisions`; `atRevision` alone only when the restore covers the personal ledger alone. The answer gains `families` when a budget was written (D-1362).
+- Posting: `Payment.Restored` puts another member's missing payment on their "paid later"; a record a restore wrote does the same at any later posting (their Accept, an edit with acceptance off); every other record keeps the refusal (D-1360).
+- Pending changes block a restore only for a budget the plan writes to, or whose family category a restored personal entry uses (D-1359, chat Claude; confirmed by Sergey).
+- Plan fixes: the plan carries the shares and paying side the write uses (D-1361); "paid later" only when the payment has no live entry (D-1365); another member's paying side in another currency is no longer overwritten by a category or comment restore (D-1366).
+- Migration `V25__family_restored_notification.sql` allows the notification kind `FAMILY_RESTORED` (D-1364, D-1368). `deploy/rollback.sh` refuses to go below V25 while such a notification exists (D-1370), with a case in `deploy/tests/run.sh`, three mutations and `deploy/RUNBOOK.md`.
+- Tests: new `FamilyRestoreApplyApiTests`, `FamilyRestoreApplyAcceptingApiTests`, `FamilyRestoreApplyStatementsApiTests`, `FamilyRestoreApplyStatementsAcceptingApiTests`, `FamilyRestoredNotificationV25MigrationTests`; extended `RestoreApplyApiTests`, the `FamilyRestorePreview*` tests, `NotificationTextTests`, `LedgerBackfillMigrationTests`.
+- Test isolation in the shared database: both restore statement tests (the part b preview one included) have the partner accept afterwards; new `FamilyApiTest.stampCounters` moves the counters for versions that tests seed with plain SQL.
+- ADR 0006 section 15.13 "Part c as built" (D-1359 to D-1370; D-1360 to D-1370 by the manager) and the note for the UI part that "paid later" must say whose payment it is. `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`.
+
+**Verified**
+- On the final code: quick tier exit 0, 451 s, `Tests run: 1001, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS; full tier exit 0, 588 s, `Tests run: 1001, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. The earlier runs follow.
+- Full tier `cd backend && ./mvnw -B clean verify`: run 1 exit 1, 634 s, `Tests run: 1001, Failures: 0, Errors: 1, Skipped: 0` (`AcceptanceReconcileApiTests` met pending records left by the new accepting statement test; fixed). Run 2 exit 0, 636 s, `Tests run: 1001, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: run 1 exit 1, 457 s, `Tests run: 998, Failures: 1, Errors: 0, Skipped: 0` (a migration version pin; fixed). Run 2 exit 0, 454 s, `Tests run: 999, Failures: 0, Errors: 0, Skipped: 0`. Run 3, after the review fixes, exit 0, 453 s, `Tests run: 1001, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Statements for 10 and for 1,000 family records, the same written set: restore 383 and 383 with acceptance off, 303 and 303 with it on; preview 34 and 34, 35 and 35.
+- `bash deploy/tests/run.sh rollback_below_v25 rollback_below_v14 rollback_below_v13 rollback_below_v11 rollback_below_v7 rollback_rolls_back check_files_and_compose`: exit 0, `7 passed, 0 failed, of 7 cases`. `bash deploy/tests/mutate.sh`: exit 0, "Every mutation was caught."
+- Strict review: round 1 REJECTED (a restored record could not be edited once acceptance was switched off; fixed), round 2 APPROVED, round 3 (the test fix after it) REJECTED (the part b preview statement test left records pending), round 4, allowed by the owner after that fix, APPROVED. The post-approval fixes of part b were reviewed in round 1: no problems in them.
+- No UI change, no e2e run.
+
+**Open**
+- `deploy/checks/HIST-4.expected` pins Flyway 24; the deploy that carries V25 needs its own check files.
+- The frontend sends nothing to `POST /api/snapshots/{id}/restore` (no screen restores a snapshot); the UI part (D-1333) must send `atRevisions`. At the API, `atRevision` alone on a snapshot that covers a budget he is in answers 409 even when the effect is personal-only, which part b restored.
+- The budget's Activity row still reads "Restored a snapshot"; the wording with the member's name is for the UI part.
+- Parts d to f of section 15.
+
 ## 2026-11-27 · HIST-4 book part b: the plan and preview of a book restore
 
 Committed as `HIST-4 part b: plan and preview of a book restore`, the commit that adds this entry.

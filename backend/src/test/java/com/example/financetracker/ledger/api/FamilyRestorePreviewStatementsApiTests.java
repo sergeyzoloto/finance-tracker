@@ -32,7 +32,7 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
  */
 class FamilyRestorePreviewStatementsApiTests extends LedgerApiTest {
 
-    private static final ThreadLocal<int[]> COUNTING = new ThreadLocal<>();
+    static final ThreadLocal<int[]> COUNTING = new ThreadLocal<>();
 
     /** Wraps the application's data source in the counting one (no other class's context sees it). */
     @TestConfiguration(proxyBeanMethods = false)
@@ -89,7 +89,7 @@ class FamilyRestorePreviewStatementsApiTests extends LedgerApiTest {
         // Acceptance off: nothing is ever pending.
     }
 
-    private record Book(String me, long snapshot) {
+    private record Book(String me, long snapshot, String partner, String uri) {
     }
 
     /**
@@ -145,7 +145,7 @@ class FamilyRestorePreviewStatementsApiTests extends LedgerApiTest {
         for (int i = 0; i < n * 3 / 10; i++) {
             newRecord(me, uri, groceries, i, i % 2 == 1 ? mum : kid, i % 2 == 1 ? cash : null);
         }
-        return new Book(me, snapshot);
+        return new Book(me, snapshot, partner, uri);
     }
 
     private JsonNode newRecord(String user, String uri, long category, int i, long payer, Long account)
@@ -175,6 +175,9 @@ class FamilyRestorePreviewStatementsApiTests extends LedgerApiTest {
         assertThat(budget.get("counts").get("KEPT_OTHER_MEMBER").asInt()).isEqualTo(n / 10);
         assertThat(budget.get("paymentLater").asInt()).isPositive();
         assertThat(budget.get("blockers")).isEmpty();
+        // With acceptance on his records after the last catch-up are pending for the partner: they accept them, so
+        // that nothing stays pending in the shared database (AcceptanceReconcileApiTests refuses while any is).
+        catchUp(book.partner(), book.uri());
         return counted[0];
     }
 

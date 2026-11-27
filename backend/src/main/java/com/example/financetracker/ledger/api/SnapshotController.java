@@ -10,8 +10,6 @@ import com.example.financetracker.ledger.history.SnapshotService.SnapshotPage;
 import com.example.financetracker.ledger.history.SnapshotService.SnapshotView;
 import com.example.financetracker.security.CurrentUser;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpMethod;
@@ -40,8 +38,13 @@ class SnapshotController {
     record NewSnapshot(String name) {
     }
 
-    /** @param atRevision the ledger's revision the preview was made at (D-1222) */
-    record RestoreRequest(@NotNull Long atRevision) {
+    /**
+     * @param atRevision the personal ledger's revision the preview was made at (D-1222); enough only for a restore that
+     *        covers the personal ledger alone
+     * @param atRevisions each ledger's revision the preview was made at, as the preview answers it (D-1313, D-1362);
+     *        decides when both are sent
+     */
+    record RestoreRequest(Long atRevision, java.util.Map<Long, Long> atRevisions) {
     }
 
     private final SnapshotService snapshots;
@@ -105,13 +108,13 @@ class SnapshotController {
     }
 
     /**
-     * Restores this snapshot, all or nothing (HIST-4 part 2b): 409 {@code RESTORE_STALE} if the ledger moved past
-     * {@code atRevision}, 422 with the preview's blockers if the plan is refused.
+     * Restores this snapshot, the whole book, all or nothing (HIST-4 parts 2b and c): 400 without a revision, 409
+     * {@code RESTORE_STALE} if a ledger moved past the preview's revisions, 422 with the preview's blockers if the plan
+     * is refused.
      */
     @PostMapping("/snapshots/{id}/restore")
-    RestoreService.Result restore(LedgerScope personal, @PathVariable long id,
-            @Valid @RequestBody RestoreRequest body) {
-        return restoring.restore(personal, id, body.atRevision());
+    RestoreService.Result restore(LedgerScope personal, @PathVariable long id, @RequestBody RestoreRequest body) {
+        return restoring.restore(personal, id, body.atRevision(), body.atRevisions());
     }
 
     /** A family budget's snapshot: refused for its members (409 with a code), unknown for anyone else. */

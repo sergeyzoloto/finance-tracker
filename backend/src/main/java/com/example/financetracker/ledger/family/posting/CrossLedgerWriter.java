@@ -91,6 +91,28 @@ class CrossLedgerWriter {
                 .forEach(history::lockLedger);
     }
 
+    /**
+     * A book restore's personal ledgers (D-1316): those of every member with an account of each of the family ledgers,
+     * and the restorer's own, by ascending id in one pass across them, each once per transaction. The caller holds the
+     * family ledgers' rows already.
+     */
+    void lockBook(LedgerScope personal, List<Long> familyIds) {
+        if (familyIds.isEmpty()) {
+            history.lockLedger(personal.ledgerId());
+            return;
+        }
+        jdbc.sql("""
+                SELECT p.ledger_id
+                FROM ledger_member m
+                JOIN ledger_member p ON p.user_sub = m.user_sub AND p.ledger_type = 'PERSONAL'
+                WHERE m.ledger_id IN (:familyIds) AND m.user_sub IS NOT NULL
+                UNION SELECT id FROM ledger WHERE id = :own
+                ORDER BY 1""")
+                .param("familyIds", familyIds).param("own", personal.ledgerId())
+                .query(Long.class).list()
+                .forEach(history::lockLedger);
+    }
+
     /** The personal ledger of an ACTIVE member with an account, and the accounts D-8 lets the writer post to there. */
     record MemberLedger(long ledgerId, String sub, Long debt, Long placeholder, Long unallocated, Long openingBalance,
             Long fxExchange) {

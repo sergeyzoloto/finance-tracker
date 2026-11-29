@@ -951,7 +951,8 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 ## 15. Book snapshots (HIST-4 family part)
 
 Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
-15.12), part c built (2026-11-27, section 15.13), parts d to f not built. Section 10 holds the
+15.12), part c built (2026-11-27, section 15.13), part d-1 built (2026-11-29, section 15.14), parts d-2, e and f not
+built. Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -972,7 +973,20 @@ numbers refer to HEAD `398779c`.
 - D-1296 (PM) FAMILY_SNAPSHOTS_UNSUPPORTED (D-1193) is retired for book snapshots; HIST-5 becomes "snapshot of a whole
   family budget (all members' records), by consent".
 - D-1236, D-1237 and D-1238 (restoreArchived marks, the version-restore answer, `GET /api/history/archived`) stay and
-  extend to FAMILY_RECORD. They are not yet committed in this repository; the first code part that implements them records them.
+  extend to FAMILY_RECORD. They were decided by the owner in chat on 2026-11-26 and are recorded here by part d-1
+  (section 15.14), which implements them for the personal record types:
+  - D-1236 A version is "restoreArchived" when a restore set it aside: a later RESTORE version of the same record has
+    restored_from pointing to an earlier version, and this version's seq lies strictly between that target and the
+    RESTORE version; also an ARCHIVE version (a record created after the target and removed by a restore). The API
+    field is "restoreArchived" (not "archived", which is rule 12's flag on accounts and categories).
+  - D-1237 A one-version restore makes a BEFORE_RESTORE snapshot (named "Before restoring <type> <id> version <seq>",
+    cut to 80), takes the revision once per ledger written, writes restore_run with kind VERSION (snapshot_id null; if
+    the schema forbids it, add a migration), restore_item rows, one RESTORE activity event, and answers like a
+    snapshot restore: 200 {runId, revision, beforeSnapshotId, counts} (+ families when a budget was written); 409
+    RESTORE_STALE; 422 with blockers; 404 for another user's record.
+  - D-1238 GET /api/history/archived?type=&page=&size= lists records whose latest version is ARCHIVE and whose live
+    row is gone, newest first, size default 50, max 200, optional type filter; each item: type, id, the ARCHIVE
+    version's seq, revision, time, and a short label from the last live content.
 
 ### 15.1 What the code does today (the base this builds on)
 
@@ -1306,7 +1320,8 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
   someone else changed is refused with `FAMILY_CHANGED_BY_OTHER` ("family record N was changed by <member> after this
   version; it can't be restored") rather than a plan with nothing to do; `GET /api/history/archived` lists ARCHIVED
   family records of the budgets he is ACTIVE in. Tests: new `FamilyVersionRestoreApiTests`; extend `HistoryReadApiTests`.
-  Tier: targeted, then quick.
+  Tier: targeted, then quick. Split in two: **d-1** the personal version restore, marks and archived list for ENTRY,
+  ACCOUNT, CATEGORY and COUNTERPARTY (built, section 15.14); **d-2** the same for FAMILY_RECORD (not built).
 - **D-1331 (manager) e. Import round trip.** D-1323, D-1324 and 15.7's sequence. Tests: new `FamilyRestoreImportApiTests`
   (the round trip with his file, expecting REPLANNED on the re-import of the edited file and RESTAMP on the first
   file; with a partner's place; with the other member's edit in between; an archived imported record that a restore
@@ -1542,3 +1557,84 @@ Decisions:
   entries keep KEPT in the personal plan). A RETURNED record's payment goes to "paid later", never to an account the
   personal plan removes. So the personal plan, made before the family writes, can't remove an account they start to
   use; no planner change was needed.
+
+### 15.14 Part d-1 as built (2026-11-29)
+
+`POST /api/history/{recordType}/{recordId}/versions/{seq}/restore` with `{"atRevision": n}` restores one personal
+record (ENTRY, ACCOUNT, CATEGORY, COUNTERPARTY) to one of its versions (`RestoreService.restoreVersion`), in one READ
+COMMITTED transaction with the snapshot restore's shape: the version is looked up in the caller's personal ledger (404),
+`atRevision` is required (400), `HistoryService.lockLedger` of the personal ledger before anything else (D-1234), the
+stale check, `RestorePlanner.ofVersion` again under the lock (blockers: 422 in the snapshot restore's problem envelope,
+`SnapshotController.blockedProblem`, nothing written), the BEFORE_RESTORE snapshot, one revision, the writes of the
+snapshot restore's own `apply` (no second write path: the same sync stamps, `imported_entry_deleted` handling and step
+hook), one `restore_run`, its `restore_item` rows and one RESTORE event. It works for a live record (RESTORED), a deleted
+or restore-archived one (RETURNED) and a target that removes the record (DELETED, or UNCHANGED when already gone). No
+migration: `restore_run.snapshot_id` is nullable since V23.
+
+`RecordHistory.personal` adds `restoreArchived` to every version (D-1236, computed in the page's one statement over all
+the record's versions, so the same on every page) and to the page (the record's latest version is ARCHIVE and its live
+row is gone). `GET /api/history/archived` (`RecordHistory.archived`) lists those records in two statements whatever the
+ledger's size. `RecordLabel` makes the label of both the list and the event. The Activity page reads "Restored a version
+of <label>" (`frontend/src/activity.ts`).
+
+Decisions:
+
+- **D-1371 (manager)** The write route takes atRevision only; missing -> 400 AT_REVISION_MISSING. The 404 (no such
+  version in the caller's personal ledger, so also another user's record) is checked before the stale check.
+  FAMILY_RECORD answers an interim 409 VERSION_RESTORE_NOT_AVAILABLE (removed by part d-2); FAMILY_CATEGORY keeps 409
+  FAMILY_SNAPSHOTS_UNSUPPORTED as the preview does; an unknown type 400 RECORD_TYPE_UNKNOWN. The restore-preview route is
+  unchanged.
+- **D-1372 (manager)** As D-1228, a version restore runs in full even when the outcome is UNCHANGED or KEPT (snapshot,
+  revision, run, event; no item). Its BEFORE_RESTORE snapshot is personal-only (no snapshot_ledger rows), so undoing it
+  touches no family budget.
+- **D-1373 (manager)** restore_run: kind VERSION, snapshot_id NULL, target_revision = the chosen version's revision,
+  before_snapshot_id set, parent_run_id NULL, counts = the plan's. No migration.
+- **D-1374 (manager)** One label function for the archived list and the activity event, with no memo or comment text:
+  an entry "entry of 2026-09-10, 30.00 EUR" (sum of the positive posting amounts per currency, currencies in code order
+  joined with " + ", at least 2 decimals, never rounding stored digits away); "account <name>", "category <name>",
+  "counterparty <name>".
+- **D-1375 (manager)** The version restore's RESTORE activity event: no ledger id (as the snapshot restore's personal
+  event), subject = record type and id, details {kind: "VERSION", runId, beforeSnapshotId, recordType, recordId, seq,
+  label, counts}. The label comes from the content the restore wrote, or from the removed content. The frontend shows
+  "Restored a version of <label>" when details.kind is "VERSION" ("Restored a version of a record" without a label); the
+  snapshot restore's sentence is unchanged.
+- **D-1376 (manager)** Restoring to a DELETE or ARCHIVE version removes the record (outcome DELETED, as the preview
+  already plans it) or is UNCHANGED if it is already gone; a restore-archived record is brought back by restoring one of
+  its earlier live versions.
+- **D-1377 (manager)** "The record view says so" = the history page (HistoryPage) gets restoreArchived: true when the
+  record's latest version is ARCHIVE and its live row is gone. In d-1 both fields are for the personal record types
+  only: a family record's history JSON is unchanged (fields omitted) until d-2.
+- **D-1378 (manager)** The archived list answers {content, page, size, total, totalPages}; items {type, id, seq,
+  revision, at, label}; order: time descending, then version id descending; type filter one of ENTRY, ACCOUNT,
+  CATEGORY, COUNTERPARTY, anything else 400 (RECORD_TYPE_UNKNOWN, or RECORD_TYPE_UNSUPPORTED for FAMILY_*); page >= 0,
+  size 1..200, default 50.
+- **D-1379 (manager)** Check whether a single-record restore of a reference record could leave postings that a normal
+  save would refuse (domain rules 5 and 8); if so, the preview and the write refuse it with an INVALID_TARGET blocker
+  naming the record. Finding: no endpoint changes an account's type or `requires_counterparty` (`AccountService`: fixed
+  once created) or a category's type (`CategoryService`, decided 2026-09-25), so a record's versions differ there only
+  where another writer versioned such a change (a drift's RECONCILE, a script). Then V2's `account_check_postings`
+  trigger refuses the account's UPDATE (a 500) and nothing refuses the category's (an EXPENSE entry would be left with
+  an INCOME category, which `LedgerValidator` refuses on a save). Carried out by D-1380.
+- **D-1380 (manager)** `RestorePlanner.compute` adds an INVALID_TARGET blocker (recordType and recordId the reference
+  record) for a RESTORED account whose type or `requires_counterparty` changes while a posting after the plan (a
+  record's, or a derived family entry's, read in `derivedRefs`' existing statement) would break it (a category on a
+  non-EQUITY account, no counterparty on an account that requires one), and for a RESTORED category whose type changes
+  while an entry after the plan whose kind fixes a category type uses it. Checked in memory, so the statement count is
+  unchanged; it applies to a snapshot's restore too, which had the same gap. A RETURNED record can't meet it: while it
+  was gone no posting could name it.
+- **D-1381 (manager)** The BEFORE_RESTORE snapshot of a version restore is named with the type in lower case, "Before
+  restoring entry 12 version 3" (no quotes, unlike D-1229). The cut to 80 is kept but unreachable: the longest name
+  ("counterparty", a 19-digit id, a 10-digit seq) has 68 characters.
+- **D-1382 (manager)** An ARCHIVE version stays marked after its record comes back (D-1236 names every ARCHIVE
+  version). A snapshot restore whose target is a DELETE writes op DELETE without `restored_from`, so it marks no version.
+- **D-1383 (manager)** A request without a body is the same 400 AT_REVISION_MISSING as `{}`. FAMILY_RECORD and
+  FAMILY_CATEGORY get their 409 whatever the family switch, as the preview route does.
+
+Finding (fixed in review): `journal_entry.kind` is nullable (V2), and the history trigger versions an entry with no
+kind, but `RecordContents.loadAll` and `HistoryJobs.liveIds` skipped it (`kind NOT LIKE 'FAMILY\_%'` is NULL for a NULL
+kind), and the planner's `EntryKind.valueOf` threw on it. They now read `kind IS NULL OR kind NOT LIKE 'FAMILY\_%'`, and the
+planner treats a NULL kind as the validator does (no category type required).
+
+Finding (not changed): a version restore, like a snapshot restore, may set an account archived while it still holds
+money. D-366 refuses that on an archive through the API, but an archived account may hold money later anyway (its
+entries stay editable), so this breaks no rule the data relies on.

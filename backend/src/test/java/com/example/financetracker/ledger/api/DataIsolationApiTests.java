@@ -249,6 +249,25 @@ class DataIsolationApiTests extends LedgerApiTest {
                 .hasStatus(HttpStatus.NOT_FOUND);
         assertThat(bobsRequest(HttpMethod.POST, "/api/family-ledgers/" + family + "/snapshots/" + hers
                 + "/restore", "{\"atRevision\": 0}")).hasStatus(HttpStatus.NOT_FOUND);
+        // HIST-4 part d-1: the restore of her entry's version answers Bob 404 (at any revision, also his own) and
+        // writes nothing; his list of archived records holds none of hers.
+        long bobsRevision = jdbc.sql("SELECT l.revision FROM ledger l JOIN ledger_member m ON m.ledger_id = l.id "
+                + "WHERE m.user_sub = ? AND m.ledger_type = 'PERSONAL'").param(bob).query(Long.class).single();
+        long versions = jdbc.sql("SELECT count(*) FROM record_version WHERE record_type = 'ENTRY' AND record_id = ?")
+                .param(entry).query(Long.class).single();
+        assertThat(bobsRequest(HttpMethod.POST, "/api/history/ENTRY/" + entry + "/versions/1/restore",
+                "{\"atRevision\": " + bobsRevision + "}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.sql("SELECT count(*) FROM record_version WHERE record_type = 'ENTRY' AND record_id = ?")
+                .param(entry).query(Long.class).single()).isEqualTo(versions);
+        long herSnapshot = body(post(alice, "/api/snapshots", "{\"name\": \"Before hers\"}"), HttpStatus.CREATED)
+                .get("id").asLong();
+        newCounterparty(alice, "Archived by her restore");
+        // Her book has a family budget: the restore takes the preview's revisions of every ledger.
+        JsonNode revisions = ok(post(alice, "/api/snapshots/" + herSnapshot + "/restore-preview", "{}"))
+                .get("atRevisions");
+        ok(post(alice, "/api/snapshots/" + herSnapshot + "/restore", "{\"atRevisions\": " + revisions + "}"));
+        assertThat(ok(get(alice, "/api/history/archived")).get("total").asLong()).isPositive();
+        assertThat(bobReads("/api/history/archived").get("content")).isEmpty();
     }
 
     /** D-239: Bob's export (D4a) is his own rows, the same before and after Alice writes hers, and none of hers. */

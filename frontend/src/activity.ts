@@ -70,7 +70,14 @@ function snapshotSentence(details: unknown): string {
 
 /** A restore: the snapshot's name and the records it wrote (restored, returned, deleted and archived; kept ones aren't). */
 function restoreSentence(details: unknown): string {
-  const d = typeof details === 'object' && details !== null ? (details as { name?: unknown; counts?: unknown }) : {}
+  const d =
+    typeof details === 'object' && details !== null
+      ? (details as { name?: unknown; counts?: unknown; kind?: unknown; label?: unknown })
+      : {}
+  if (d.kind === 'VERSION') {
+    // One record's earlier version, named by the label the API sent.
+    return typeof d.label === 'string' && d.label !== '' ? `Restored a version of ${d.label}` : 'Restored a version of a record'
+  }
   const counts = typeof d.counts === 'object' && d.counts !== null ? (d.counts as Record<string, unknown>) : {}
   const n = ['RESTORED', 'RETURNED', 'DELETED', 'ARCHIVED']
     .map((k) => counts[k])

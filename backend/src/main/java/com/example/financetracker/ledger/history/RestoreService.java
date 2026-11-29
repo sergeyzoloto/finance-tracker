@@ -260,6 +260,94 @@ public class RestoreService {
         return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
     }
 
+    /**
+     * Restores one personal record to its version {@code seq} (HIST-4 part d-1, D-1237, D-1371 to D-1376), in one READ
+     * COMMITTED transaction as a snapshot's restore: 404 for a version the caller's personal ledger doesn't hold, 400
+     * without a revision, the ledger's row locked first (D-1234), the stale check, the plan of
+     * {@link RestorePlanner#ofVersion} again under the lock (422 for a blocker), the personal BEFORE_RESTORE snapshot,
+     * one revision, the writes of {@link #apply}, one run of kind VERSION with its items and one RESTORE event. It runs
+     * in full when the plan writes nothing (D-1372).
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result restoreVersion(LedgerScope scope, RecordType type, long recordId, int seq, Long atRevision) {
+        if (scope.type() != LedgerType.PERSONAL || !LedgerState.PERSONAL.contains(type)) {
+            throw new ConflictException("A family budget has no restores yet", SnapshotService.FAMILY_UNSUPPORTED);
+        }
+        long ledger = scope.ledgerId();
+        boolean exists = jdbc.sql("""
+                SELECT EXISTS (SELECT FROM record_version
+                               WHERE ledger_id = :l AND record_type = :t AND record_id = :id AND seq = :seq)""")
+                .param("l", ledger).param("t", type.name()).param("id", recordId).param("seq", seq)
+                .query(Boolean.class).single();
+        if (!exists) {
+            throw new NotFoundException("Version " + seq + " of " + type + " " + recordId + " not found");
+        }
+        if (atRevision == null) {
+            throw new InvalidRequestException("Send atRevision from the preview", "AT_REVISION_MISSING");
+        }
+
+        // The ledger's row before anything (D-1234), then the stale check and the plan under the lock.
+        history.lockLedger(ledger);
+        long now = revisionOf(scope);
+        if (now != atRevision) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
+        }
+        RestorePlanner.Plan plan = planner.ofVersion(scope, type, recordId, seq);
+        if (!plan.preview().restorable()) {
+            throw new BlockedException(plan.preview());
+        }
+        Change change = plan.changes().get(type).get(recordId);
+        // The label from the content the restore writes, else from the record's last content (D-1375).
+        Map<String, Object> labelled = change.content() != null ? change.content() : lastContent(scope, type, recordId);
+        String label = RecordLabel.of(type, labelled);
+
+        long before = snapshots.createBeforeVersionRestore(scope, "Before restoring "
+                + type.name().toLowerCase(java.util.Locale.ROOT) + " " + recordId + " version " + seq, now);
+        List<Item> items = new ArrayList<>();
+        long taken;
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.RESTORE, scope.userId())) {
+            taken = history.takeRevision(ledger);
+            apply(scope, plan.changes(), items);
+        }
+        long run = jdbc.sql("""
+                INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
+                                         actor_member, counts)
+                VALUES (:l, 'VERSION', NULL, :target, :r, :before, :member, CAST(:counts AS jsonb)) RETURNING id""")
+                .param("l", ledger).param("target", plan.preview().targetRevision()).param("r", taken)
+                .param("before", before).param("member", scope.memberId())
+                .param("counts", json(new LinkedHashMap<>(plan.preview().counts()))).query(Long.class).single();
+        insertItems(scope, run, items);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("kind", "VERSION");
+        details.put("runId", run);
+        details.put("beforeSnapshotId", before);
+        details.put("recordType", type.name());
+        details.put("recordId", recordId);
+        details.put("seq", seq);
+        details.put("label", label);
+        details.put("counts", plan.preview().counts());
+        activity.log(scope.userId(), null, EVENT, type.name(), recordId, taken, details);
+        return new Result(run, taken, before, plan.preview().counts(), null);
+    }
+
+    /** The content of the record's latest version (a removal keeps the last live content), or null. */
+    private Map<String, Object> lastContent(LedgerScope scope, RecordType type, long recordId) {
+        return jdbc.sql("""
+                SELECT content::text FROM record_version
+                WHERE ledger_id = :l AND record_type = :t AND record_id = :id
+                ORDER BY seq DESC LIMIT 1""")
+                .param("l", scope.ledgerId()).param("t", type.name()).param("id", recordId).query(String.class)
+                .optional().map(RestoreService::read).orElse(null);
+    }
+
+    private static Map<String, Object> read(String text) {
+        try {
+            return JSON.readValue(text, new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() { });
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("A stored version isn't JSON", e);
+        }
+    }
+
     private long revisionOf(LedgerScope ledger) {
         return jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", ledger.ledgerId()).query(Long.class)
                 .single();

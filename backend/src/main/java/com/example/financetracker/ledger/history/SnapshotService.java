@@ -231,6 +231,15 @@ public class SnapshotService {
         return insert(scope, name, KIND_BEFORE_RESTORE, revision, families);
     }
 
+    /**
+     * The BEFORE_RESTORE snapshot of a version restore (HIST-4 part d-1, D-1237, D-1372): personal only (no
+     * {@code snapshot_ledger} row), named as given, cut to 80 characters.
+     */
+    long createBeforeVersionRestore(LedgerScope scope, String fullName, long revision) {
+        String name = fullName.length() > NAME_MAX ? fullName.substring(0, NAME_MAX) : fullName;
+        return insert(scope, name, KIND_BEFORE_RESTORE, revision, Map.of());
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SnapshotPage list(LedgerScope scope, int page, int size) {
         personalOnly(scope);

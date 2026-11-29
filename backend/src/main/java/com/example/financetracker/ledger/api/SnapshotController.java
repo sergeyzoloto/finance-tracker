@@ -128,6 +128,11 @@ class SnapshotController {
     /** A refused plan: the rules' problem with the preview's blockers, nothing written. */
     @ExceptionHandler(RestoreService.BlockedException.class)
     org.springframework.http.ResponseEntity<ProblemDetail> blocked(RestoreService.BlockedException e) {
+        return blockedProblem(e);
+    }
+
+    /** The 422 of a refused restore, also a version's (HIST-4 part d-1, D-1237). */
+    static org.springframework.http.ResponseEntity<ProblemDetail> blockedProblem(RestoreService.BlockedException e) {
         // The personal blockers and every family budget's (HIST-4 part b, D-1352).
         java.util.List<RestorePlanner.Blocker> blockers = e.preview().allBlockers();
         java.util.List<String> violations = blockers.stream().map(RestorePlanner.Blocker::message).toList();

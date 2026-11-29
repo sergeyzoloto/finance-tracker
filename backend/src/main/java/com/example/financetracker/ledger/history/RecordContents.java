@@ -144,7 +144,7 @@ public class RecordContents {
         jdbc.sql("""
                 SELECT p.entry_id, p.account_id, p.currency, p.amount, p.category_id, p.counterparty_id
                 FROM posting p JOIN journal_entry e ON e.id = p.entry_id
-                WHERE e.ledger_id = :ledgerId AND e.kind NOT LIKE 'FAMILY\\_%'
+                WHERE e.ledger_id = :ledgerId AND (e.kind IS NULL OR e.kind NOT LIKE 'FAMILY\\_%')
                 ORDER BY p.entry_id, p.line_no""")
                 .param("ledgerId", ledgerId)
                 .query((row, n) -> lines.computeIfAbsent(row.getLong("entry_id"), k -> new ArrayList<>()).add(
@@ -154,7 +154,7 @@ public class RecordContents {
                 .list();
         jdbc.sql("""
                 SELECT id, entry_date, kind, payee_id, memo, external_ref FROM journal_entry
-                WHERE ledger_id = :ledgerId AND kind NOT LIKE 'FAMILY\\_%' ORDER BY id""")
+                WHERE ledger_id = :ledgerId AND (kind IS NULL OR kind NOT LIKE 'FAMILY\\_%') ORDER BY id""")
                 .param("ledgerId", ledgerId)
                 .query((row, n) -> all.put(row.getLong("id"), entry(
                         row.getObject("entry_date", LocalDate.class), row.getString("kind"),

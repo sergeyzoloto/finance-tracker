@@ -3,6 +3,32 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-11-29 · HIST-4 part d-1: restoring one personal record's version
+
+Committed as `HIST-4 part d-1: restoring one personal record's version`, the commit that adds this entry.
+
+**Changes**
+- `POST /api/history/{recordType}/{recordId}/versions/{seq}/restore` with `{"atRevision": n}` restores an entry, account, category or counterparty to an earlier version, live, deleted or archived by a restore: one `READ COMMITTED` transaction with the lock order of D-1234, the stale check, the plan again, a personal-only `BEFORE_RESTORE` snapshot (the undo), one revision, a `restore_run` of kind `VERSION` with its items and one `RESTORE` activity event. It writes through the snapshot restore's code, import sync stamps included. `FAMILY_RECORD` answers an interim 409 `VERSION_RESTORE_NOT_AVAILABLE` until part d-2.
+- `GET /api/history/archived` lists records whose latest version is `ARCHIVE` and whose row is gone (personal types only). A personal record's history gains `restoreArchived` on each version and on the record; a family record's history is unchanged.
+- New blocker (D-1380), in the preview and the write, of snapshot restores too: `INVALID_TARGET` when a restore would change an account's type or `requires_counterparty`, or a category's type, against postings that use it.
+- Activity reads "Restored a version of `<label>`" (`frontend/src/activity.ts`). No other UI.
+- Fixed an older bug found in review: an entry with no `kind` was left out of restore plans, the baseline job and the history consistency check (`RecordContents.loadAll`, `HistoryJobs.liveIds`), although it is versioned. At its first start the baseline job may now write `BASELINE` or `RECONCILE` versions for such entries.
+- Tests: new `RestoreVersionApiTests`; extended `ApiTests`, `DataIsolationApiTests`, `HistoryReadApiTests`, `activity.test.ts`.
+- D-1236 to D-1238 (decided in chat on 2026-11-26) are now recorded; ADR 0006 section 15.14 with D-1371 to D-1379 (manager) and D-1380 to D-1383 (developer, accepted by the manager); `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`. No migration.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`, on the final code: exit 0, 459 s, `Tests run: 1021, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. The run before the review fix: exit 0, 462 s, `Tests run: 1019, Failures: 0, Errors: 0, Skipped: 0`.
+- `cd frontend && npm test`: exit 0, 26 s, `Tests 916 passed (916)`.
+- No e2e run, by the owner's instruction. No full tier: no migration and no test infrastructure change.
+- Strict review: round 1 REJECTED (the D-1380 check answered 500 for an entry with no `kind`; fixed), round 2, over the whole diff, APPROVED with three minor points, left open below.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- Part d-2: `FAMILY_RECORD` version restore, the archived list and marks for family records (the owner confirms its start).
+- A version restore can leave an account archived while it still holds money; the API refuses that on an edit (D-366). Noted in ADR 0006 section 15.14.
+- No screen restores a version or lists archived records; the UI part (D-1333).
+- Review minor points: no test pins the archived list's statement count (two by construction); `RestoreService.restoreVersion` relies on the plan always holding a change for the record; `EntryMatchService` still leaves entries with no `kind` out of its search (`e.kind NOT LIKE`).
+
 ## 2026-11-27 · HIST-4 book part c: the write of a book restore
 
 Committed as `HIST-4 part c: the write of a book restore`, the commit that adds this entry.

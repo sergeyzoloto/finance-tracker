@@ -139,7 +139,7 @@ public class HistoryJobs {
     /** The ids of the live records of a type in a ledger: derived rows are no records. */
     List<Long> liveIds(RecordType type, long ledger) {
         String sql = switch (type) {
-            case ENTRY -> "SELECT id FROM journal_entry WHERE ledger_id = :l AND kind NOT LIKE 'FAMILY\\_%' ORDER BY id";
+            case ENTRY -> "SELECT id FROM journal_entry WHERE ledger_id = :l AND (kind IS NULL OR kind NOT LIKE 'FAMILY\\_%') ORDER BY id";
             case ACCOUNT -> "SELECT id FROM account WHERE ledger_id = :l AND family_ledger_id IS NULL "
                     + "AND code <> 'UNSPECIFIED_PAYMENTS' ORDER BY id";
             case CATEGORY -> "SELECT id FROM category WHERE ledger_id = :l AND user_id IS NOT NULL ORDER BY id";

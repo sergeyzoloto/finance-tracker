@@ -431,7 +431,8 @@ public class RestorePlanner {
                     derivedCodes.put(r.getLong("id"), r.getString("code"));
                     return null;
                 }).list();
-        Map<Long, Set<Key>> derivedRefs = derivedRefs(scope);
+        Map<Long, boolean[]> derivedUse = new HashMap<>();
+        Map<Long, Set<Key>> derivedRefs = derivedRefs(scope, derivedUse);
         Map<Long, Map<String, Object>> categories = new HashMap<>(live.get(RecordType.CATEGORY));
         categories.putAll(externalCategories(scope));
         familyCategories.forEach((id, content) -> {
@@ -486,6 +487,34 @@ public class RestorePlanner {
                 change.setValue(Outcome.KEPT);
                 referenceCounts.put(key, users);
                 after.get(key.type()).put(key.id(), live.get(key.type()).get(key.id()));
+            }
+        }
+
+        // A restored account or category must still fit the postings that use it after the plan (D-1379): an account's
+        // type and whether it requires a counterparty, and a category's type, never change through a save, and
+        // account_check_postings would refuse the write. Checked in memory, so no statement is added.
+        for (Map.Entry<Key, Outcome> change : outcomes.entrySet()) {
+            Key key = change.getKey();
+            if (change.getValue() != Outcome.RESTORED) {
+                continue;
+            }
+            // RESTORED is given above only where the record is live (now != null), so its live content is there.
+            Map<String, Object> was = live.get(key.type()).get(key.id());
+            Map<String, Object> will = after.get(key.type()).get(key.id());
+            boolean typeChanges = !java.util.Objects.equals(was.get("type"), will.get("type"));
+            boolean ruleChanges = !java.util.Objects.equals(was.get("requiresCounterparty"),
+                    will.get("requiresCounterparty"));
+            if (key.type() == RecordType.ACCOUNT && (typeChanges || ruleChanges)) {
+                String problem = accountMisfit(key.id(), will, typeChanges, ruleChanges, after.get(RecordType.ENTRY),
+                        derivedUse.get(key.id()));
+                if (problem != null) {
+                    blockers.add(new Blocker(key.type().name(), key.id(), INVALID_TARGET, problem));
+                }
+            } else if (key.type() == RecordType.CATEGORY && !java.util.Objects.equals(was.get("type"), will.get("type"))) {
+                String problem = categoryMisfit(key.id(), will, after.get(RecordType.ENTRY));
+                if (problem != null) {
+                    blockers.add(new Blocker(key.type().name(), key.id(), INVALID_TARGET, problem));
+                }
             }
         }
 
@@ -587,6 +616,56 @@ public class RestorePlanner {
                 kept(outcomes), changes, List.of());
     }
 
+    /** Why an account's restored type or counterparty rule breaks a posting that uses it after the plan, or null. */
+    private static String accountMisfit(long id, Map<String, Object> account, boolean typeChanges,
+            boolean ruleChanges, Map<Long, Map<String, Object>> entries, boolean[] derived) {
+        // Only the rule whose field the restore changes: the other one held on the live account already.
+        boolean equity = !typeChanges || "EQUITY".equals(account.get("type"));
+        boolean counterparty = ruleChanges && Boolean.TRUE.equals(account.get("requiresCounterparty"));
+        for (Map.Entry<Long, Map<String, Object>> entry : new TreeMap<>(entries).entrySet()) {
+            for (Object posting : postings(entry.getValue())) {
+                Map<?, ?> p = (Map<?, ?>) posting;
+                if (!Long.valueOf(id).equals(asLong(p.get("account")))) {
+                    continue;
+                }
+                if (!equity && p.get("category") != null) {
+                    return "account " + id + " can't be restored: entry " + entry.getKey()
+                            + " has a posting with a category on it, which needs an EQUITY account";
+                }
+                if (counterparty && p.get("counterparty") == null) {
+                    return "account " + id + " can't be restored: entry " + entry.getKey()
+                            + " has a posting on it without a counterparty, which it would require";
+                }
+            }
+        }
+        if (derived != null && (!equity && derived[0] || counterparty && derived[1])) {
+            return "account " + id + " can't be restored: a family budget's entry has a posting on it that the restored "
+                    + "account would not allow";
+        }
+        return null;
+    }
+
+    /** Why a category's restored type breaks an entry that uses it after the plan, or null. */
+    private static String categoryMisfit(long id, Map<String, Object> category, Map<Long, Map<String, Object>> entries) {
+        String type = String.valueOf(category.get("type"));
+        for (Map.Entry<Long, Map<String, Object>> entry : new TreeMap<>(entries).entrySet()) {
+            // An entry may have no kind (journal_entry.kind is nullable); then, as for the validator, no type is needed.
+            Object kind = entry.getValue().get("kind");
+            CategoryType wanted = kind == null ? null : EntryKind.valueOf(kind.toString()).categoryType();
+            if (wanted == null || wanted.name().equals(type)) {
+                continue;
+            }
+            for (Object posting : postings(entry.getValue())) {
+                if (Long.valueOf(id).equals(asLong(((Map<?, ?>) posting).get("category")))) {
+                    return "category " + id + " can't be restored: entry " + entry.getKey() + " is "
+                            + wanted.name().toLowerCase(Locale.ROOT) + " and uses it, so it must stay "
+                            + wanted.name().toLowerCase(Locale.ROOT);
+                }
+            }
+        }
+        return null;
+    }
+
     private static Blocker reference(Key entry, RecordType type, long id) {
         return new Blocker(type.name(), id, REFERENCE_MISSING, "entry " + entry.id() + " uses " + type.name()
                 .toLowerCase(Locale.ROOT) + " " + id + ", which is missing or archived; restore that record first");
@@ -668,7 +747,11 @@ public class RestorePlanner {
         }
     }
 
-    private Map<Long, Set<Key>> derivedRefs(LedgerScope scope) {
+    /**
+     * @param use filled per account with what the derived postings on it hold: [0] one with a category, [1] one without
+     *        a counterparty (D-1379)
+     */
+    private Map<Long, Set<Key>> derivedRefs(LedgerScope scope, Map<Long, boolean[]> use) {
         long ledger = scope.ledgerId();
         Map<Long, Set<Key>> refs = new HashMap<>();
         jdbc.sql("""
@@ -682,6 +765,12 @@ public class RestorePlanner {
                     addKey(set, RecordType.ACCOUNT, r.getObject("account_id", Long.class));
                     addKey(set, RecordType.CATEGORY, r.getObject("category_id", Long.class));
                     addKey(set, RecordType.COUNTERPARTY, r.getObject("counterparty_id", Long.class));
+                    Long account = r.getObject("account_id", Long.class);
+                    if (account != null) {
+                        boolean[] flags = use.computeIfAbsent(account, k -> new boolean[2]);
+                        flags[0] |= r.getObject("category_id", Long.class) != null;
+                        flags[1] |= r.getObject("counterparty_id", Long.class) == null;
+                    }
                     return null;
                 }).list();
         return refs;
@@ -719,7 +808,8 @@ public class RestorePlanner {
             lines.add(new PostingLine(asLong(p.get("account")), (String) p.get("currency"), asDecimal(p.get("amount")),
                     asLong(p.get("category")), asLong(p.get("counterparty"))));
         }
-        return new EntryDraft(asDate(content.get("date")), EntryKind.valueOf((String) content.get("kind")),
+        Object kind = content.get("kind"); // nullable, as journal_entry.kind
+        return new EntryDraft(asDate(content.get("date")), kind == null ? null : EntryKind.valueOf(kind.toString()),
                 asLong(content.get("payee")), (String) content.get("memo"), lines);
     }
 

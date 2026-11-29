@@ -63,6 +63,10 @@ class HistoryReadApiTests extends FamilyApiTest {
                  "amount": "3.00", "categoryId": %d}""".formatted(cash, categoryId(alice, "GROCERIES"))));
         JsonNode entryHistory = history(alice, "ENTRY", id);
         assertThat(versions(entryHistory)).containsExactly("2 UPDATE EDIT USER", "1 CREATE EDIT USER");
+        // A personal record's page carries the restore marks (D-1236, D-1377): none here.
+        assertThat(entryHistory.get("restoreArchived").asBoolean()).isFalse();
+        entryHistory.get("content").forEach(v -> assertThat(v.get("restoreArchived").isBoolean()).isTrue());
+        entryHistory.get("content").forEach(v -> assertThat(v.get("restoreArchived").asBoolean()).isFalse());
         assertThat(newestChanges(entryHistory)).contains("memo \"first\"→\"second\"");
         assertThat(entryHistory.get("total").asLong()).isEqualTo(2);
         assertThat(entryHistory.get("content").get(0).get("revision").asLong())
@@ -115,6 +119,9 @@ class HistoryReadApiTests extends FamilyApiTest {
                     .isEqualTo(journal.get("content").get(i).get("changes"));
         }
         assertThat(Answers.mentions(page, "CURRENT_ACCOUNT")).isFalse();
+        // HIST-4 part d-1 (D-1377): a family record's history holds no restoreArchived field until part d-2.
+        assertThat(page.has("restoreArchived")).isFalse();
+        page.get("content").forEach(v -> assertThat(v.has("restoreArchived")).isFalse());
 
         // A non-member reads it as a record that doesn't exist.
         String stranger = newUser();

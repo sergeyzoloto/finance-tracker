@@ -51,6 +51,17 @@ describe('the Activity request and sentences', () => {
     expect(sentence(row('RESTORE'))).toBe('Restored a snapshot: 0 records changed')
   })
 
+  it('says a version restore with the record’s label, and plainly without one', () => {
+    const details = { kind: 'VERSION', runId: 1, beforeSnapshotId: 2, recordType: 'ENTRY', recordId: 5, seq: 3, counts: { RESTORED: 1 } }
+    expect(sentence(row('RESTORE', { details: { ...details, label: 'entry of 2026-09-10, 30.00 EUR' } })))
+      .toBe('Restored a version of entry of 2026-09-10, 30.00 EUR')
+    expect(sentence(row('RESTORE', { details: { ...details, label: 'account Savings' } }))).toBe('Restored a version of account Savings')
+    expect(sentence(row('RESTORE', { details }))).toBe('Restored a version of a record')
+    expect(sentence(row('RESTORE', { details: { ...details, label: '' } }))).toBe('Restored a version of a record')
+    expect(sentence(row('RESTORE', { details: { kind: 'SNAPSHOT', name: 'S', counts: { RESTORED: 1 } } })))
+      .toBe('Restored “S”: 1 record changed')
+  })
+
   it('says each family kind with the names the API sent', () => {
     expect(sentence(family('MEMBER_JOINED', 'Ben', 'Ben'))).toBe('Ben joined the family budget')
     expect(sentence(family('SEAT_CLAIMED', 'Ben', 'Ben'))).toBe('Ben took their place in the family budget')

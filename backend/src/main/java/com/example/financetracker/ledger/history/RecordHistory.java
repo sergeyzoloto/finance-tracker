@@ -3,15 +3,19 @@ package com.example.financetracker.ledger.history;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.function.Function;
 
 import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerScope;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,8 +30,25 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RecordHistory {
 
-    /** A page of a record's versions; {@code total} counts them all. */
-    public record HistoryPage(List<VersionView> content, int page, int size, long total, int totalPages) {
+    /**
+     * A page of a record's versions; {@code total} counts them all.
+     *
+     * @param restoreArchived a personal record's: whether a restore removed it (its latest version is ARCHIVE and its
+     *        live row is gone, D-1236, D-1377); null, and left out, for a family record
+     */
+    public record HistoryPage(List<VersionView> content, int page, int size, long total, int totalPages,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean restoreArchived) {
+    }
+
+    /** A page of the records a restore removed (D-1238, D-1378). */
+    public record ArchivedPage(List<ArchivedRecord> content, int page, int size, long total, int totalPages) {
+    }
+
+    /**
+     * A record a restore removed: its ARCHIVE version's seq, revision and time, and a short label of its last live
+     * content (D-1374).
+     */
+    public record ArchivedRecord(String type, long id, int seq, long revision, Instant at, String label) {
     }
 
     /**
@@ -36,9 +57,11 @@ public class RecordHistory {
      * @param op BASELINE, CREATE, UPDATE, DELETE, ARCHIVE or RESTORE
      * @param cause why it was written, such as EDIT or IMPORT
      * @param changes what differs from the version before it
+     * @param restoreArchived a personal record's: whether a restore set this version aside (D-1236); null, and left
+     *        out, for a family record
      */
     public record VersionView(int seq, long revision, String op, Instant at, String cause, Actor actor,
-            List<?> changes) {
+            List<?> changes, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean restoreArchived) {
     }
 
     /**
@@ -86,7 +109,72 @@ public class RecordHistory {
     /** A personal record's versions, each with the fields that differ from the version before it. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public HistoryPage personal(LedgerScope scope, RecordType type, long recordId, int page, int size) {
-        return page(scope, type, recordId, page, size, row -> fieldChanges(row.before(), row.after()));
+        HistoryPage versions = page(scope, type, recordId, page, size, row -> fieldChanges(row.before(), row.after()),
+                true);
+        boolean archived = jdbc.sql("""
+                SELECT v.op = 'ARCHIVE' AND NOT EXISTS (SELECT FROM %s t WHERE t.ledger_id = :l AND t.id = :id)
+                FROM record_version v
+                WHERE v.ledger_id = :l AND v.record_type = :type AND v.record_id = :id
+                ORDER BY v.seq DESC LIMIT 1""".formatted(table(type)))
+                .param("l", scope.ledgerId()).param("type", type.name()).param("id", recordId)
+                .query(Boolean.class).single();
+        return new HistoryPage(versions.content(), versions.page(), versions.size(), versions.total(),
+                versions.totalPages(), archived);
+    }
+
+    /** The personal record types, each with its live table ({@link #table}). */
+    private static final List<RecordType> PERSONAL_TYPES =
+            List.of(RecordType.ENTRY, RecordType.ACCOUNT, RecordType.CATEGORY, RecordType.COUNTERPARTY);
+
+    private static String table(RecordType type) {
+        return switch (type) {
+            case ENTRY -> "journal_entry";
+            case ACCOUNT -> "account";
+            case CATEGORY -> "category";
+            case COUNTERPARTY -> "counterparty";
+            default -> throw new IllegalArgumentException(type.name());
+        };
+    }
+
+    /**
+     * The personal records a restore removed (D-1238, D-1378): the latest version is ARCHIVE and the live row is gone,
+     * newest first (time, then version id), optionally of one type. Two statements, whatever the ledger's size.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ArchivedPage archived(LedgerScope scope, List<RecordType> types, int page, int size) {
+        String archived = """
+                FROM (SELECT DISTINCT ON (record_type, record_id) id, record_type, record_id, seq, revision, at, op,
+                             content::text AS content
+                      FROM record_version
+                      WHERE ledger_id = :l AND record_type IN (:types)
+                      ORDER BY record_type, record_id, seq DESC) v
+                WHERE v.op = 'ARCHIVE'
+                  AND NOT CASE v.record_type %s ELSE FALSE END
+                """.formatted(PERSONAL_TYPES.stream().map(t -> "WHEN '" + t.name() + "' THEN EXISTS (SELECT FROM "
+                        + table(t) + " t WHERE t.ledger_id = :l AND t.id = v.record_id)")
+                        .collect(java.util.stream.Collectors.joining(" ")));
+        List<String> names = types.stream().map(Enum::name).toList();
+        long total = jdbc.sql("SELECT count(*) " + archived).param("l", scope.ledgerId()).param("types", names)
+                .query(Long.class).single();
+        List<ArchivedRecord> content = jdbc.sql("SELECT v.id, v.record_type, v.record_id, v.seq, v.revision, v.at, "
+                        + "v.content " + archived + " ORDER BY v.at DESC, v.id DESC LIMIT :limit OFFSET :offset")
+                .param("l", scope.ledgerId()).param("types", names).param("limit", size)
+                .param("offset", (long) page * size)
+                .query((row, n) -> {
+                    RecordType type = RecordType.valueOf(row.getString("record_type"));
+                    return new ArchivedRecord(type.name(), row.getLong("record_id"), row.getInt("seq"),
+                            row.getLong("revision"), row.getTimestamp("at").toInstant(),
+                            RecordLabel.of(type, map(row.getString("content"))));
+                }).list();
+        return new ArchivedPage(content, page, size, total, Math.toIntExact((total + size - 1) / size));
+    }
+
+    private Map<String, Object> map(String text) {
+        try {
+            return json.readValue(text, new TypeReference<LinkedHashMap<String, Object>>() { });
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Cannot read a version", e);
+        }
     }
 
     /**
@@ -97,6 +185,12 @@ public class RecordHistory {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public HistoryPage page(LedgerScope scope, RecordType type, long recordId, int page, int size,
             Function<VersionRow, List<?>> changes) {
+        return page(scope, type, recordId, page, size, changes, false);
+    }
+
+    /** @param marks whether to compute the restoreArchived mark of each version (personal records only, D-1377) */
+    private HistoryPage page(LedgerScope scope, RecordType type, long recordId, int page, int size,
+            Function<VersionRow, List<?>> changes, boolean marks) {
         long total = jdbc.sql("""
                 SELECT count(*) FROM record_version
                 WHERE ledger_id = :ledgerId AND record_type = :type AND record_id = :recordId""")
@@ -119,7 +213,15 @@ public class RecordHistory {
                        p.content::text AS before, v.content::text AS after, v.content ->> 'currency' AS currency,
                        EXISTS (SELECT FROM family_record_change c
                                WHERE c.ledger_id = v.ledger_id AND c.record_id = v.record_id AND c.changed_at = v.at
-                                 AND c.action = v.op AND c.changes @> '[{"field": "comment"}]') AS erased_comment
+                                 AND c.action = v.op AND c.changes @> '[{"field": "comment"}]') AS erased_comment,
+                       -- set aside by a restore (a later RESTORE copied a version before this one), or an
+                       -- ARCHIVE; over all the record's versions, whatever the page
+                       v.op = 'ARCHIVE' OR EXISTS (
+                           SELECT FROM record_version r JOIN record_version t ON t.id = r.restored_from
+                           WHERE r.ledger_id = v.ledger_id AND r.record_type = v.record_type
+                             AND r.record_id = v.record_id AND r.op = 'RESTORE'
+                             AND t.ledger_id = v.ledger_id AND t.record_type = v.record_type
+                             AND t.record_id = v.record_id AND t.seq < v.seq AND v.seq < r.seq) AS restore_archived
                 FROM record_version v
                 LEFT JOIN record_version p ON p.ledger_id = v.ledger_id AND p.record_type = v.record_type
                      AND p.record_id = v.record_id AND p.seq = v.seq - 1
@@ -138,9 +240,9 @@ public class RecordHistory {
                     return new VersionView(row.getInt("seq"), row.getLong("revision"), version.op(),
                             row.getTimestamp("at").toInstant(), row.getString("cause"),
                             new Actor(kind, "USER".equals(kind) ? member : null, row.getString("actor_name")),
-                            changes.apply(version));
+                            changes.apply(version), marks ? row.getBoolean("restore_archived") : null);
                 }).list();
-        return new HistoryPage(content, page, size, total, Math.toIntExact((total + size - 1) / size));
+        return new HistoryPage(content, page, size, total, Math.toIntExact((total + size - 1) / size), null);
     }
 
     /**

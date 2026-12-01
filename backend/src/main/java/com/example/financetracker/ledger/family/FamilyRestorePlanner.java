@@ -84,9 +84,10 @@ public class FamilyRestorePlanner {
      * @param targetOp the operation of its latest version at or before M; null if it has none (created after M)
      * @param targetContent that version's content; null for none
      * @param targetHash that version's hash; null for none
+     * @param targetCause that version's cause (IMPORT, EDIT, ...); null for none
      */
     public record Candidate(RecordType type, long id, boolean mine, String otherMember, String targetOp,
-            Map<String, Object> targetContent, byte[] targetHash, Long targetVersionId) {
+            Map<String, Object> targetContent, byte[] targetHash, Long targetVersionId, String targetCause) {
     }
 
     /** One written record of a budget's preview; {@code recalculated} only when true (D-1309). */
@@ -226,6 +227,7 @@ public class FamilyRestorePlanner {
         // The live state, set-based (D-1325): every record of F (for its keys and its category), the candidates'
         // shares, the members, the categories and the postings that use them, the candidates' payment links.
         Map<Long, Live> records = records(family);
+        candidates = candidates.stream().map(c -> keepingTheImportReference(c, records.get(c.id()))).toList();
         Map<Long, Map<Long, ShareRow>> liveShares = new HashMap<>();
         Map<Long, List<Object>> liveShareContent = new HashMap<>();
         candidateShares(family, m, only, liveShares, liveShareContent);
@@ -552,6 +554,25 @@ public class FamilyRestorePlanner {
             int byType = type.compareTo(other.type);
             return byType != 0 ? byType : Long.compare(id, other.id);
         }
+    }
+
+    /**
+     * D-1422: a target that is an import's CREATE version without the import reference (a record imported before
+     * D-1413, whose reference the import stamped afterwards) keeps the record's current reference, so the restore keeps
+     * its current import columns (D-1323's second case) and the next import matches it. Only such versions: any other
+     * target, and a record whose reference is NULL now (cleared since, D-1324), are planned as they are. In memory, from
+     * what the plan reads anyway (D-1325).
+     */
+    private static Candidate keepingTheImportReference(Candidate c, Live live) {
+        if (c.type() != RecordType.FAMILY_RECORD || !"CREATE".equals(c.targetOp())
+                || !"IMPORT".equals(c.targetCause()) || c.targetContent() == null
+                || c.targetContent().get("externalRef") != null || live == null || live.externalRef() == null) {
+            return c;
+        }
+        Map<String, Object> content = new LinkedHashMap<>(c.targetContent());
+        content.put("externalRef", live.externalRef());
+        return new Candidate(c.type(), c.id(), c.mine(), c.otherMember(), c.targetOp(), content,
+                Canonical.hash(content), c.targetVersionId(), c.targetCause());
     }
 
     /** A family record as it is now: its row, deleted or not, and its import key. */

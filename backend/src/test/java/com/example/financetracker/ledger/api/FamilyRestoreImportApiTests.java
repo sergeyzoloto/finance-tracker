@@ -13,11 +13,14 @@ import java.util.Map;
 import java.util.Set;
 
 import com.example.financetracker.ledger.family.FamilyInvariants;
+import com.example.financetracker.ledger.history.Canonical;
 import com.example.financetracker.ledger.history.RestoreService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * HIST-4 part e (ADR 0006, 15.7, 15.16; D-1323, D-1324, D-1331, D-1406): the import round trip after a restore, through
@@ -26,7 +29,8 @@ import org.springframework.http.HttpStatus;
  * and of the first one (RESTAMP). Also a row created after the snapshot (ARCHIVED, then NEW, then KEY_COLLISION for the
  * archived record), the place's rows, the other member's edit in between (KEPT_OTHER_MEMBER), the bring-back and its
  * undo with the five import columns set or NULL together, and version restores of an imported personal entry and family
- * record. {@link FamilyRestoreImportAcceptingApiTests} runs them all with acceptance on.
+ * record. Round e-3 (15.18): restores to the CREATE version of a record imported before D-1413 (D-1422), and a "paid
+ * later" side under D-1416. {@link FamilyRestoreImportAcceptingApiTests} runs them all with acceptance on.
  */
 class FamilyRestoreImportApiTests extends MemberImportApiTest {
 
@@ -793,6 +797,328 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
         assertThat(columns(r).get("external_ref")).isNull();
         assertThat(total(ownersImport(ownersFile(), false), "created")).isEqualTo(1);
         assertThat(ownersRecord(ROW)).isNotEqualTo(r);
+    }
+
+    // --- 7. Records imported before D-1413: restores to their CREATE version (D-1422, round e-3) ---
+
+    @Autowired
+    TransactionTemplate transaction;
+
+    /**
+     * The record as the image before D-1412 and D-1413 left it: the import created it (CREATE, cause IMPORT, the importer
+     * and the batch) without its reference, then stamped the five import columns on the row without a version. Made by
+     * the real import, then its CREATE version written back to that form: content without {@code externalRef} and its
+     * canonical hash, with V19's immutability trigger disabled for that UPDATE only, as V26 does (the live row's five
+     * columns are what the old stamp wrote: the reference, the file's hash, {@code imported_version} 0, the importer,
+     * the time).
+     */
+    void asImportedBeforeD1413(long record) {
+        String content = jdbc.sql("""
+                SELECT (content - 'externalRef')::text FROM record_version
+                WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ? AND seq = 1
+                  AND op = 'CREATE' AND cause = 'IMPORT' AND content->>'externalRef' IS NOT NULL""").params(family, record)
+                .query(String.class).single();
+        String text = Canonical.canonicalize(content);
+        transaction.executeWithoutResult(status -> {
+            jdbc.sql("ALTER TABLE record_version DISABLE TRIGGER record_version_immutable").update();
+            jdbc.sql("""
+                    UPDATE record_version SET content = CAST(? AS jsonb), content_hash = ?
+                    WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ? AND seq = 1""")
+                    .params(text, Canonical.sha256(text), family, record).update();
+            jdbc.sql("ALTER TABLE record_version ENABLE TRIGGER record_version_immutable").update();
+        });
+        assertThat(versions(record)).isEqualTo("1 CREATE IMPORT - " + ownerMember);
+        assertThat(columns(record).get("external_ref")).isNotNull();
+    }
+
+    /** The record's versions: seq, op, cause, reference ("-" for none) and actor, in seq order. */
+    String versions(long record) {
+        return jdbc.sql("""
+                SELECT string_agg(seq || ' ' || op || ' ' || cause || ' ' || coalesce(content->>'externalRef', '-')
+                                  || ' ' || coalesce(actor_member::text, '-'), ', ' ORDER BY seq)
+                FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ?""")
+                .params(family, record).query(String.class).single();
+    }
+
+    /** The seq of the version the record's latest RESTORE version was restored from. */
+    int restoredFromSeq(long record) {
+        return jdbc.sql("""
+                SELECT t.seq FROM record_version v JOIN record_version t ON t.id = v.restored_from
+                WHERE v.ledger_id = ? AND v.record_type = 'FAMILY_RECORD' AND v.record_id = ? AND v.op = 'RESTORE'
+                ORDER BY v.seq DESC LIMIT 1""").params(family, record).query(Integer.class).single();
+    }
+
+    /** The family records whose date is row 3's first or edited date and amount its first: one, never a duplicate. */
+    long rowThreeRecords() {
+        return jdbc.sql("""
+                SELECT count(*) FROM family_record WHERE ledger_id = ? AND deleted_at IS NULL
+                AND record_date IN (DATE '2024-02-05', DATE '2024-02-06') AND abs(base_amount) IN (30.01, 40.02)""")
+                .param(family).query(Long.class).single();
+    }
+
+    /**
+     * D-1422 through a book restore: the snapshot's version of the record is the old import's CREATE (its drift came
+     * after the snapshot's revision), so the restore keeps the record's current import columns; the re-imports are as
+     * 15.7 says (REPLANNED, then RESTAMP), with his own side counted as untouched (D-1416), and no duplicate.
+     */
+    @Test
+    void aBookRestoreToAnOldImportsCreateKeepsTheImportColumns() throws IOException {
+        importedAndClaimed();
+        long r = ownersRecord(ROW);
+        asImportedBeforeD1413(r);
+        long other = ownersRecord("2");
+        Map<String, Object> first = columns(r);
+        List<String> paymentFirst = payment(r);
+        Map<String, List<String>> booksFirst = books(r);
+        long snapshot = snapshot();
+        long m = jdbc.sql("SELECT revision FROM snapshot_ledger WHERE snapshot_id = ? AND ledger_id = ?")
+                .params(snapshot, family).query(Long.class).single();
+        // Another change after the snapshot, so that r's drift has a revision after M (D-1422's case).
+        catchUp(owner);
+        int otherVersion = ok(get(owner, records() + other)).get("version").asInt();
+        ok(patch(owner, records() + other + "?version=" + otherVersion, "{\"comment\": \"later\"}"));
+
+        JsonNode edit = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(total(edit, "updated")).isEqualTo(1);
+        // The drift (the old stamp's reference) is the importer's (D-1417, importDrift), after M; the edit follows.
+        String ref = (String) first.get("external_ref");
+        assertThat(versions(r)).isEqualTo("1 CREATE IMPORT - %d, 2 BASELINE IMPORT %s %d, 3 UPDATE IMPORT %s %d"
+                .formatted(ownerMember, ref, ownerMember, ref, ownerMember));
+        assertThat(jdbc.sql("SELECT revision FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' "
+                + "AND record_id = ? AND seq = 2").params(family, r).query(Long.class).single()).isGreaterThan(m);
+        Map<String, Object> edited = columns(r);
+
+        Done done = restore(snapshot);
+        assertThat(items(done.home(family), "RESTORED")).containsExactlyInAnyOrder(r, other);
+        assertThat(restoredFromSeq(r)).isEqualTo(1);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        Map<String, Object> restored = columns(r);
+        assertThat(restored.get("external_ref")).isEqualTo(ref);
+        assertThat(restored.get("content_hash")).isEqualTo(edited.get("content_hash"));
+        assertThat(restored.get("imported_by_member_id")).isEqualTo(ownerMember);
+        assertThat(restored.get("imported_at")).isEqualTo(edited.get("imported_at"));
+        assertThat(restored.get("imported_version")).isEqualTo(restored.get("version"));
+        assertThat(payment(r)).isEqualTo(paymentFirst);
+        assertThat(books(r)).isEqualTo(booksFirst);
+        assertThat(sideHash(r)).isEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+
+        JsonNode dry = ownersImport(ownersAmountEditedFile(), true);
+        assertThat(sync(dry, "replanned")).containsExactly(ROW);
+        assertThat(sync(dry, "appEdited")).isEmpty();
+        assertThat(total(dry, "created")).isZero();
+        assertThat(columns(r)).isEqualTo(restored);
+        JsonNode again = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(sync(again, "replanned")).containsExactly(ROW);
+        assertThat(sync(again, "appEdited")).isEmpty();
+        assertThat(total(again, "created")).isZero();
+        assertThat(total(again, "conflicts")).isZero();
+        assertThat(total(again, "updated")).isEqualTo(1);
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        assertThat(columns(r).get("imported_version")).isEqualTo(columns(r).get("version"));
+
+        // Restored again, the first file: RESTAMP; then the undo of that restore and the edited file: RESTAMP too.
+        Done second = restore(snapshot);
+        assertThat(restoredFromSeq(r)).isEqualTo(1);
+        assertThat(columns(r).get("external_ref")).isEqualTo(ref);
+        JsonNode dryFirst = ownersImport(ownersFile(), true);
+        assertThat(sync(dryFirst, "restamped")).containsExactly(ROW);
+        assertThat(total(dryFirst, "created")).isZero();
+        JsonNode firstAgain = ownersImport(ownersFile(), false);
+        assertThat(sync(firstAgain, "restamped")).containsExactly(ROW);
+        assertThat(sync(firstAgain, "appEdited")).isEmpty();
+        assertThat(total(firstAgain, "updated")).isZero();
+        assertThat(total(firstAgain, "created")).isZero();
+        assertThat(columns(r).get("content_hash")).isEqualTo(first.get("content_hash"));
+        assertThat(rowThreeRecords()).isEqualTo(1);
+
+        Done undo = restore(second.result().get("beforeSnapshotId").asLong());
+        assertThat(items(undo.home(family), "RESTORED")).contains(r);
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        Map<String, Object> undone = columns(r);
+        assertThat(undone.get("external_ref")).isEqualTo(ref);
+        assertThat(undone.get("imported_version")).isEqualTo(undone.get("version"));
+        JsonNode afterUndo = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(total(afterUndo, "created")).isZero();
+        assertThat(total(afterUndo, "conflicts")).isZero();
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+    }
+
+    /**
+     * D-1422 through a version restore: first while the record never drifted (its CREATE its only version), where the
+     * target differs from the record only by the reference and is UNCHANGED, preview and write alike, nothing written;
+     * then after an edit (the drift the importer's, D-1417), RESTORED with the import columns kept, the re-imports
+     * REPLANNED and RESTAMP, no duplicate.
+     */
+    @Test
+    void aVersionRestoreToAnOldImportsCreateKeepsTheImportColumns() throws IOException {
+        withThePlace(ownersFile(), his(), false);
+        long r = ownersRecord(ROW);
+        asImportedBeforeD1413(r);
+        String firstHash = (String) columns(r).get("content_hash");
+        String ref = (String) columns(r).get("external_ref");
+
+        catchUp(owner);
+        String path = "/api/history/FAMILY_RECORD/" + r + "/versions/1";
+        JsonNode preview = ok(post(owner, path + "/restore-preview", "{}"));
+        assertThat(FamilyRestoreApplyApiTests.blockers(preview)).isEmpty();
+        assertThat(preview.get("families").get(0).get("counts").get("UNCHANGED").asInt()).isEqualTo(1);
+        assertThat(preview.get("families").get(0).get("counts").get("RESTORED").asInt()).isZero();
+        String before = rowAndShares(r);
+        JsonNode result = ok(post(owner, path + "/restore", FamilyRestoreApplyApiTests.at(preview)));
+        // The write agrees: nothing of the record written (the run's answer lists no budget write).
+        assertThat(result.get("families")).isNull();
+        assertThat(rowAndShares(r)).isEqualTo(before);
+        assertThat(versions(r)).isEqualTo("1 CREATE IMPORT - " + ownerMember);
+
+        withThePlace(ownersEditedFile(), his(), false);
+        String editedHash = (String) columns(r).get("content_hash");
+        assertThat(versions(r)).isEqualTo("1 CREATE IMPORT - %d, 2 BASELINE IMPORT %s %d, 3 UPDATE IMPORT %s %d"
+                .formatted(ownerMember, ref, ownerMember, ref, ownerMember));
+
+        JsonNode restore = familyVersionRestore(r, 1);
+        assertThat(restore.get("families").get(0).get("counts").get("RESTORED").asInt()).isEqualTo(1);
+        assertThat(date(r)).isEqualTo(FIRST_DATE);
+        Map<String, Object> restored = columns(r);
+        assertThat(restored.get("external_ref")).isEqualTo(ref);
+        assertThat(restored.get("content_hash")).isEqualTo(editedHash);
+        assertThat(restored.get("imported_by_member_id")).isEqualTo(ownerMember);
+        assertThat(restored.get("imported_version")).isEqualTo(restored.get("version"));
+        assertThat(versions(r)).endsWith("4 RESTORE RESTORE %s %d".formatted(ref, ownerMember));
+
+        JsonNode dry = withThePlace(ownersEditedFile(), his(), true);
+        assertThat(sync(dry, "replanned")).containsExactly(ROW);
+        assertThat(total(dry, "created")).isZero();
+        JsonNode again = withThePlace(ownersEditedFile(), his(), false);
+        assertThat(sync(again, "replanned")).containsExactly(ROW);
+        assertThat(total(again, "created")).isZero();
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+        assertThat(date(r)).isEqualTo(EDITED_DATE);
+
+        familyVersionRestore(r, 1);
+        JsonNode dryFirst = withThePlace(ownersFile(), his(), true);
+        assertThat(sync(dryFirst, "restamped")).containsExactly(ROW);
+        assertThat(total(dryFirst, "created")).isZero();
+        JsonNode first = withThePlace(ownersFile(), his(), false);
+        assertThat(sync(first, "restamped")).containsExactly(ROW);
+        assertThat(total(first, "updated")).isZero();
+        assertThat(total(first, "created")).isZero();
+        assertThat(columns(r).get("content_hash")).isEqualTo(firstHash);
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+    }
+
+    /**
+     * D-1422 for a record deleted in the app (DELETED keeps its keys, D-1324): its version restore to the old CREATE
+     * returns it with its import columns kept, and the re-import of the first file finds it as imported.
+     */
+    @Test
+    void aDeletedOldImportReturnedToItsCreateKeepsTheImportColumns() throws IOException {
+        withThePlace(ownersFile(), his(), false);
+        long r = ownersRecord(ROW);
+        asImportedBeforeD1413(r);
+        Map<String, Object> first = columns(r);
+        catchUp(owner);
+        int version = ok(get(owner, records() + r)).get("version").asInt();
+        assertThat(delete(owner, records() + r + "?version=" + version)).hasStatus2xxSuccessful();
+        assertThat(columns(r).get("external_ref")).isEqualTo(first.get("external_ref"));
+
+        JsonNode result = familyVersionRestore(r, 1);
+        assertThat(result.get("families").get(0).get("counts").get("RETURNED").asInt()).isEqualTo(1);
+        Map<String, Object> returned = columns(r);
+        assertThat(returned.get("deleted")).isEqualTo(false);
+        assertThat(returned.get("external_ref")).isEqualTo(first.get("external_ref"));
+        assertThat(returned.get("content_hash")).isEqualTo(first.get("content_hash"));
+        assertThat(returned.get("imported_at")).isEqualTo(first.get("imported_at"));
+        assertThat(returned.get("imported_version")).isEqualTo(returned.get("version"));
+        JsonNode again = withThePlace(ownersFile(), his(), false);
+        assertThat(total(again, "created")).isZero();
+        assertThat(total(again, "conflicts")).isZero();
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+    }
+
+    /**
+     * D-1425: an old import's record archived by a restore (D-1324: its five columns NULL) and then restored to its old
+     * CREATE keeps its current columns, which are NULL: it comes back without a reference, and the next import plans
+     * its row as a second record; the import's reconciliation refuses that commit. Not changed by D-1422 (D-1323's
+     * first case).
+     */
+    @Test
+    void anArchivedOldImportRestoredToItsCreateHasNoReferenceAndTheImportMakesItAgain() throws IOException {
+        withThePlace(withoutRows(ownersFile(), Set.of(ROW)), his(), false);
+        claim();
+        long snapshot = snapshot();
+        ownersImport(ownersFile(), false);
+        long r = ownersRecord(ROW);
+        asImportedBeforeD1413(r);
+        restore(snapshot);
+        assertThat(columns(r).get("external_ref")).isNull();
+
+        JsonNode result = familyVersionRestore(r, 1);
+        assertThat(result.get("families").get(0).get("counts").get("RETURNED").asInt()).isEqualTo(1);
+        assertThat(columns(r).get("external_ref")).isNull();
+        // The import plans a second record (NEW); its reconciliation then finds the books one expense off the file and
+        // refuses the commit (CHECK_FAILED), so nothing is created: the member removes the returned record first.
+        JsonNode dry = ownersImport(ownersFile(), true);
+        assertThat(total(dry, "created")).isEqualTo(1);
+        catchUp(owner);
+        JsonNode refused = ok(upload(owner, "owner", ownersFile(), null, seat, null, "false"));
+        assertThat(refused.get("outcome").asText()).isEqualTo("ABORTED");
+        assertThat(refused.get("refusedFor").get(0).asText()).isEqualTo("CHECK_FAILED");
+        assertThat(rowThreeRecords()).isEqualTo(1);
+        assertThat(columns(r).get("external_ref")).isNull();
+    }
+
+    /**
+     * D-1426: a personal entry has no such target. The import has written its reference in the entry's own INSERT since
+     * the first versions (EntryService.createImported, V19's commit), so its CREATE version holds it.
+     */
+    @Test
+    void anImportedPersonalEntrysCreateHoldsItsReference() throws IOException {
+        withThePlace(ownersFile(), his(), false);
+        long personal = personalLedger(owner);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM record_version WHERE ledger_id = ? AND record_type = 'ENTRY' AND op = 'CREATE'
+                AND cause = 'IMPORT'""").param(personal).query(Long.class).single()).isPositive();
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM record_version WHERE ledger_id = ? AND record_type = 'ENTRY' AND op = 'CREATE'
+                AND cause = 'IMPORT' AND content->>'externalRef' IS NULL""").param(personal).query(Long.class)
+                .single()).isZero();
+    }
+
+    /**
+     * D-1416 with "paid later" (D-1312): a record he deleted in the app comes back by a book restore without his
+     * payment (no entry: paid later). His side is compared the same way: before the write the app holds none of it,
+     * which isn't what his import left, so the side counts as changed in the app and isn't restamped.
+     */
+    @Test
+    void aPaidLaterSideIsComparedAsAnyOther() throws IOException {
+        withThePlace(ownersFile(), his(), false);
+        long r = ownersRecord(ROW);
+        String side = sideHash(r);
+        assertThat(payment(r)).isNotEmpty();
+        long snapshot = snapshot();
+        catchUp(owner);
+        int version = ok(get(owner, records() + r)).get("version").asInt();
+        assertThat(delete(owner, records() + r + "?version=" + version)).hasStatus2xxSuccessful();
+        assertThat(payment(r)).isEmpty();
+
+        Done done = restore(snapshot);
+        assertThat(items(done.home(family), "RETURNED")).containsExactly(r);
+        assertThat(done.home(family).get("paymentLater").asInt()).isEqualTo(1);
+        assertThat(payment(r)).isEmpty();
+        assertThat(sideHash(r)).isEqualTo(side);
+        JsonNode dry = withThePlace(ownersFile(), his(), true);
+        // The re-import lists his side as changed in the app (D-339, D-1419) and leaves it; no record is created.
+        assertThat(sync(dry, "appEdited")).containsExactly(ROW);
+        assertThat(sync(dry, "replanned")).isEmpty();
+        assertThat(sync(dry, "restamped")).isEmpty();
+        assertThat(total(dry, "created")).isZero();
+        assertThat(total(dry, "conflicts")).isZero();
     }
 
     String entryDate(long entry) {

@@ -5,7 +5,8 @@ D-1039 to D-1042 were added in HIST-1's first commit, which moved it here). D-98
 HIST-0, D-998 to D-1025 are HIST-0's own, D-1026 to D-1042 the owner's and the PM's. Measurements are in
 [0006-measurements.md](0006-measurements.md). The decisions are listed in
 [requirements.md](../family-budget/requirements.md) (D-989 to D-1042). Round e-2 of HIST-4 (2026-12-01, 15.17)
-settled D-1413 and D-1416 and added D-1417 to D-1421.
+settled D-1413 and D-1416 and added D-1417 to D-1421; round e-3 (2026-12-01, 15.18) added D-1422 (amends D-1323 for
+restores to an old import's CREATE version) and D-1423 to D-1429 (D-1425 open for the owner).
 
 ## 1. Context
 
@@ -1232,6 +1233,8 @@ member id in F:
     is now RETURNED, restored after a `KEY_COLLISION` was cleared, or brought back by an undo, D-1322): all five set,
     `external_ref` = the target's, `content_hash = RESTORED_IMPORT_HASH`, `imported_version = version`,
     `imported_by_member_id` = the restorer's member id in F, `imported_at = now()`.
+  - (D-1422, 15.18) the target is an import's CREATE version without an `external_ref` (a record imported before
+    D-1413): the record keeps its current import columns, as in the second case (all NULL if they are NULL now).
   The importer then sees the record as untouched since its import (`version = imported_version`): a differing file
   row whose hash is the stored one is REPLANNED (`ImportSync.java:91-92`), a differing plan with another hash is EDITED (`ImportSync.java:94`),
   and both are written over it; with an equal plan it is UNCHANGED for the stored hash or RESTAMP for another (`:89`).
@@ -1920,7 +1923,8 @@ version V26 can't write, since its hash is the application's canonical SHA-256: 
 the same rule, comparing the canonical contents, when the drift is written (lazily, by a restore or by the baseline
 job), and writes it as the importer's (op BASELINE, cause IMPORT, his member and batch), D-1421. Not repaired: a book
 snapshot or version restore that targets the old CREATE (without the reference) still clears the five columns
-(D-1323's first case); the targets are immutable versions and were left. Tested by
+(D-1323's first case); the targets are immutable versions and were left. **Changed by D-1422 (15.18):** such a
+restore keeps the record's current import columns. Tested by
 `ImportStampVersionsV26MigrationTests` (the case twice, six look-alikes untouched, a second run a no-op, the trigger
 back) and `FamilyImportSyncApiTests.theDriftOfAnOldImportStampIsTheImporters`; the runbook has the read-only count
 (per ledger, "Read-only pre-checks for the next deploy (HIST-4 round e-2, D-1417, …)"), tried on a local V25 database
@@ -1931,8 +1935,120 @@ where it counted what V26 changed.
 is unchanged. `deploy/checks/HIST-4.expected` still names V24 (V25 didn't update it either); the deploy's own check
 file is the batch checklist's work. No table: `numbers.sql` unchanged.
 
+Not matched by V26 nor by `importDrift` (round e-3, 15.18): a record whose content format changed between its two
+versions (a `content_ver` with other fields, or a field added to `RecordContents` between the CREATE and the drift),
+since both compare the contents as stored (V26: `v.content - 'externalRef' = c.content`; `importDrift`: the canonical
+hashes of the CREATE's content plus the reference and of the drift). Such a drift stays nobody's, as before: the rule
+errs towards too few, never towards attributing another change to the importer. No content format has changed since
+V19 (`content_ver` 1), so none exists today. After a rollback below V26 and a new upgrade, see 15.18 (D-1428).
+The runbook count's "records not drifted yet" figure stays non-zero after V26 (and after its manual re-run) by design:
+those records have no drift version yet; `importDrift` attributes each one's drift when it is written.
+
 Test-only: `FamilyCurrencyApiTests#theMembersOwnAccountIsTheFirstLineOfTheirSide` covers an expense's payment side
 (two lines, the four-line cross-currency case, moved) with `containsExactly`; `FamilyRestoreImportApiTests` adds the
 amount round trip (book and version restore: REPLANNED, the record, his payment entry and the balances), the side
 changed by hand before the restore, and `KEY_COLLISION` through a book restore (the archived record returning while the
 re-import's record is KEPT_OTHER_MEMBER: refused, preview and write alike, nothing written).
+
+### 15.18 Round e-3 (2026-12-01)
+
+**D-1422 (chat Claude; amends D-1323 for this case only) A restore to an old import's CREATE keeps the import
+columns.** When a restore's target for a family record is an import's CREATE version (op CREATE, cause IMPORT) without
+the import reference (records imported before D-1413), the record keeps its current import columns (reference, hash,
+importer, time; `imported_version` = its new version), as D-1323's second case, so the next import matches it and
+makes no duplicate. Version restore and book restore alike; no history is edited, no migration.
+
+**D-1423 (manager) Where.** `FamilyRestorePlanner.plan` replaces such a target's missing `externalRef` by the live
+record's reference before it computes anything (`keepingTheImportReference`), and the target's hash by the hash of that
+content. The outcome (UNCHANGED or RESTORED), `KEY_COLLISION` (the reference after the plan is the record's own), the
+"paid later" and side rules and the written content all follow from it, and the write applies the plan's `Change`
+(D-1317), so preview and write agree; `restoreRecord`'s UPDATE then keeps hash, importer and time because the live row
+holds them. The target's cause is read in the statements that already read the target (`RestorePlanner.family`'s
+DISTINCT ON and `ofFamilyVersion`'s version row: `Candidate.targetCause`): no statement more, D-1325 holds. Only
+imports' CREATE versions: a CREATE made by hand, merged or claimed, a BASELINE, an UPDATE or a target that holds a
+reference are planned as before.
+
+**D-1424 (manager) A target that differs from the live record only by the reference is UNCHANGED.** With the reference
+filled in it equals the record: a version restore to the CREATE of a record that never drifted (the CREATE its only
+version) plans UNCHANGED, writes nothing to the record (no version, the import columns untouched; the run still takes
+its BEFORE_RESTORE snapshot and answers no budget), and the re-import sees the record as before.
+
+**D-1425 (open for the owner) Current columns already NULL.** What happens now: a record whose columns were cleared
+since (ARCHIVED by a restore, D-1324) and restored to such a CREATE keeps them NULL, as D-1422 says ("keeps its current
+columns"): it returns without a reference. The next import plans its row as NEW, a second record; with the d3c files the
+import's reconciliation then finds the books one expense off the file and refuses the commit (`CHECK_FAILED`, nothing
+written). An import whose reconciliation passes anyway would write the duplicate. The member's way out today: remove
+the returned record (or restore another version) before importing. Options for the owner: (a) leave it so; (b) give
+such a returning record the reference of its row anyway (from the archived versions' drift, which holds it, or the
+ref format `xls:<member>:<ID>`) with D-1323's restore marker, as a RETURNED record with a reference gets (third case);
+(c) refuse such a restore with a blocker that says the import would make the record again. Nothing is changed until
+he decides. A record deleted in the app (DELETED keeps its keys, D-1324) is RETURNED with its columns kept, and its
+re-import is UNCHANGED.
+
+**D-1429 (manager) The RESTORE version holds the reference while its `restored_from` doesn't, by design.** The
+RESTORE version's content is the record as written (with the kept reference, D-1422); `restored_from` names the CREATE
+version chosen as the target, as stored (without it). The difference is that reference alone; versions are immutable
+and the CREATE is left as it is (no history edits).
+
+**D-1426 (manager) Personal entries have no such target.** `EntryService.createImported` has passed the reference to
+`JournalEntry.create` since the importer's first commit (`95ac98e`), and versions exist since V19 (`5c06b3a`, where it
+still did), so every personal CREATE version of an import holds its reference; an entry from before V19 has a BASELINE
+first version. `FamilyRestoreImportApiTests.anImportedPersonalEntrysCreateHoldsItsReference` checks it after a real
+import. Nothing changed for personal entries.
+
+**D-1427 (manager) `FamilyImportSync.afterRestore` checks its row count.** An UPDATE of a side row that
+`beforeRestore` read in the same transaction must change exactly one row; any other count throws
+`IllegalStateException` ("The imported side of family record … in ledger … wasn't restamped (n rows)"), which rolls
+the restore back, as `stamp` fails on a record it can't find.
+
+**D-1428 (manager) After a rollback below V26 and a new upgrade, V26 is re-run by hand.** The runbook's "Re-running V26
+by hand after a rollback below it" has the backup, the read-only count before and after, and V26's own statement in one
+transaction (`psql -1 -v ON_ERROR_STOP=1`, the trigger disabled and enabled inside it) as `finance`, the table's owner.
+It repairs the drift versions the previous image wrote meanwhile (records not drifted at the first upgrade, and
+records it imported meanwhile once drifted), and not a drift that isn't the record's second version or has any other
+difference, nor a content-format change (15.17). Checked only on a throwaway local container.
+
+The cases worked through:
+- a record V26 or `importDrift` already attributed (CREATE, then BASELINE IMPORT with the reference): its CREATE is the
+  target of a version restore to seq 1, or of a book restore whose snapshot lies before the drift's revision (a change
+  in the budget came between them); RESTORED, columns kept;
+- a record that never drifted: a version restore to its CREATE is UNCHANGED (D-1424); a book restore never targets it
+  (the record has no version after M, so it is no candidate), and once it drifts the drift is written at the revision
+  before the write, so a snapshot taken right before targets the drift (with the reference) unless the budget changed
+  in between;
+- the undo of such a restore restores the BEFORE_RESTORE snapshot, whose target holds the reference: D-1323's second
+  case; the re-import after it creates nothing;
+- soft-deleted (DELETED) records: RETURNED with the columns kept (D-1425);
+- the own side (D-1416): `beforeRestore`/`afterRestore` run unchanged; the amount round trip through the book restore
+  restamps his side and the re-import is REPLANNED without `appEdited`. A side the deletion removed ("paid later" after
+  a return) isn't what his import left: not restamped, the re-import lists it as changed in the app (D-1419). In plain
+  words: deleting a record in the app removes the member's payment entry from his own books; the restore brings the
+  record back without that payment ("paid later"), because the restore doesn't recreate a payment someone removed. His
+  books then differ from what his import wrote, and the difference came from his deletion, not from the restore, so the
+  import treats it as his own change in the app and leaves his books alone (`appEdited`, "your side changed in the
+  app, the file unchanged") instead of writing over them; recording the payment again (paid later) settles it;
+- (round e-3 review) a restore that itself makes the restorer's side "paid later" while that side was untouched since
+  his import is not reachable: the planner sends a payment to "paid later" only when the paying member has no link to
+  the record (`goesLater = posted && !linked`, `FamilyRestorePlanner.plan`), and his side counts as untouched only when
+  his links' hash equals the one his import left (`beforeRestore`), which for his own row holds his PAYMENT link, so
+  `linked` is true. If an import ever left him with no link (the record already "paid later"), the restore keeps it so,
+  the side doesn't move and nothing is written (`afterRestore`'s unmoved case). Another member's payment going to "paid
+  later" is his side, not restamped (D-1420). No test: no API path reaches it;
+- statements: none added (D-1325).
+
+Tests: `FamilyRestoreImportApiTests` (also run with acceptance on by `FamilyRestoreImportAcceptingApiTests`):
+`aBookRestoreToAnOldImportsCreateKeepsTheImportColumns` (amount edit, REPLANNED and RESTAMP, dry run and commit, his
+side restamped, the undo), `aVersionRestoreToAnOldImportsCreateKeepsTheImportColumns` (UNCHANGED while never drifted,
+then RESTORED, REPLANNED, RESTAMP), `aDeletedOldImportReturnedToItsCreateKeepsTheImportColumns`,
+`anArchivedOldImportRestoredToItsCreateHasNoReferenceAndTheImportMakesItAgain` (D-1425),
+`anImportedPersonalEntrysCreateHoldsItsReference` (D-1426), `aPaidLaterSideIsComparedAsAnyOther` (D-1416 with "paid
+later"); `FamilyRestoreImportAcceptingApiTests.anOldImportsCreateRestoredAndReImportedBeforeAndAfterTheOthersAccept`
+(D-1407: REPLANNED before and after the partner's Accept, no second record); every one asserts the five columns set or NULL together and, where it imports, no second record. The old
+records are made by the real import and then given the old image's history: their CREATE version's content without
+`externalRef` and its canonical hash, written with V19's trigger disabled for that UPDATE only, as V26 does
+(`asImportedBeforeD1413`); the live row is what the old stamp left (the five columns), with no further version.
+`FamilyImportSyncApiTests` adds `importDrift` through the baseline job (`HistoryJobs.baseline`: seq 2, BASELINE,
+IMPORT, the importer; a second run writes nothing) and through a restore (`HistoryService.restored`: seq 2 BASELINE
+IMPORT before seq 3 ARCHIVE RESTORE), with the old record made as the e-2 test makes it (`createForImport` without a
+stamp, then the old stamp's UPDATE), and D-1427's failure. The runbook's count was run with a record not drifted yet
+(deploy/RUNBOOK.md, "Read-only pre-checks for the next deploy (HIST-4 round e-2, …)").

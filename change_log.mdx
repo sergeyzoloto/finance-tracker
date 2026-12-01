@@ -3,6 +3,31 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 round e-3: restoring to an import's first version, and the review points
+
+Committed as `HIST-4 round e-3: restoring to an import's first version, and the review points`, the commit that adds this entry.
+
+**Changes**
+- D-1422 (chat Claude): when a version or snapshot restore's target for a family record is an import's `CREATE` version without the import reference (imported before D-1413), the record keeps its current reference and stamps, with `imported_version` set to the new version (D-1423, manager). A target differing only by the reference is `UNCHANGED` (D-1424). Personal entries cannot have such a target: their create always held the reference (D-1426). The restore's version holds the reference although the version it names does not (D-1429).
+- `FamilyImportSync.afterRestore` fails with `IllegalStateException` unless it updates exactly one row (D-1427).
+- `deploy/RUNBOOK.md`: a manual re-run of V26's statement for a rollback below V26 followed by a new upgrade (D-1428): verified backup and restore test, read-only counts before and after, one transaction as role `finance` with a 5 s lock timeout. The e-2 count query's notes now show a run with records not drifted yet.
+- Tests: version and snapshot restores to an old import's first version with re-imports, acceptance on included; `importDrift` through the baseline job and through a restore; a "paid later" side; extended `FamilyImportSyncApiTests`, `FamilyRestoreImportApiTests` and `FamilyRestoreImportAcceptingApiTests`.
+- ADR 0006: section 15.18 and additions to 15.17 (a changed content format is not matched by V26); `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`. No migration.
+
+**Verified**
+- Developer's targeted runs (`cd backend && ./mvnw -B clean test -Dtest=...`): first, the restore, import, history, migration and architecture classes: exit 0, `Tests run: 267, Failures: 0, Errors: 0, Skipped: 0`; after the review fixes, the changed classes: exit 0, `Tests run: 59, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`, on the final code: exit 0, 533 s, `Tests run: 1111, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. Before the review fixes: exit 0, 532 s, `Tests run: 1110, Failures: 0, Errors: 0, Skipped: 0`.
+- The count query and the re-run statements were checked on throwaway local PostgreSQL containers only, including a lock timeout and a forced failure that changed nothing. The backup step was not run. Nothing was run on a server.
+- Strict review: round 1 REJECTED (the runbook's backup before the repair was not verified), round 2 APPROVED with one minor point, left open below.
+- No deploy script changed, so no deploy tests. No frontend change and no e2e run.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- D-1425, the owner's: a record whose import columns were already cleared (archived by a restore), restored to such a first version, returns without a reference, so the next import plans it as a second record.
+- A payment removed by deleting a record in the app stays listed on re-import as the member's own change, after a restore too.
+- Review minor point: the runbook does not say that `SET LOCAL lock_timeout` takes effect only because of `-1`.
+- Part f of section 15.
+
 ## 2026-12-01 · HIST-4 round e-2: imported family records after a restore
 
 Committed as `HIST-4 round e-2: imported family records after a restore`, the commit that adds this entry.

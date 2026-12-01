@@ -1954,18 +1954,106 @@ no actor, whose content is its first version's, a CREATE by an import without a 
 nothing else; one per record), and the records not drifted yet (a family record that holds a reference while its only
 version is such a CREATE), whose drift the new image versions as the importer's at their next write or the baseline
 job at its first start (`HistoryService.importDrift`, which also compares the contents, so the second number is an
-upper bound). The first line is the totals, also when they are 0; then one line per ledger that has any. Tried on a
+upper bound). That second number stays non-zero after V26 (and after its manual re-run below) by design: those records
+have no drift version to attribute until they are written. The first line is the totals, also when they are 0; then
+one line per ledger that has any. Tried on a
 throwaway local `postgres:17-alpine` migrated by the repository's migrations (V1 to V25), as `finance_checks` with
 `default_transaction_read_only = on`, seeded with three such versions in two ledgers and six look-alikes (a record made
 by hand, a drift with a date change too, a V19 baseline first, a reference changed, a drift after a later version): it
 printed `versions V26 attributes to the importer 3, records not drifted yet 0`, `ledger 101 SHARED: versions V26
 attributes 2, records not drifted yet 0` and `ledger 102 SHARED: versions V26 attributes 1, records not drifted yet 0`,
-and V26 applied there answered `UPDATE 3`, the same three versions and nothing else.
+and V26 applied there answered `UPDATE 3`, the same three versions and nothing else. Tried again in round e-3
+(2026-12-01) on a fresh throwaway `postgres:17-alpine` migrated V1 to V25 (the files applied in order with `psql`), as
+`finance_checks` with `default_transaction_read_only = on`, seeded in two family budgets (ids 2 and 3) with one
+version V26 attributes (budget 2), two records not drifted yet (one per budget: an import's CREATE without the
+reference its only version, the live row holding the reference), and look-alikes that count in neither: a record made
+by hand (CREATE, cause EDIT) holding a reference with no second version, an import's record whose drift changes the
+date too, and an archived import's record (reference NULL). It printed:
+
+```text
+versions V26 attributes to the importer 1, records not drifted yet 2
+ledger 2 SHARED: versions V26 attributes 1, records not drifted yet 1
+ledger 3 SHARED: versions V26 attributes 0, records not drifted yet 1
+```
 
 ```bash
 # On the server (read only)
 cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "WITH v26 AS (SELECT v.ledger_id FROM app.record_version v JOIN app.record_version c ON c.ledger_id = v.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = v.record_id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND c.content -> 'externalRef' IS NULL WHERE v.record_type = 'FAMILY_RECORD' AND v.seq = 2 AND v.op = 'BASELINE' AND v.cause = 'RECONCILE' AND v.actor_member IS NULL AND jsonb_typeof(v.content -> 'externalRef') = 'string' AND v.content - 'externalRef' = c.content), later AS (SELECT r.ledger_id FROM app.family_record r JOIN app.record_version c ON c.ledger_id = r.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = r.id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND c.content -> 'externalRef' IS NULL WHERE r.external_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM app.record_version x WHERE x.ledger_id = r.ledger_id AND x.record_type = 'FAMILY_RECORD' AND x.record_id = r.id AND x.seq > 1)) SELECT line FROM (SELECT 0 AS n, 0 AS l, 'versions V26 attributes to the importer ' || (SELECT count(*) FROM v26) || ', records not drifted yet ' || (SELECT count(*) FROM later) AS line UNION ALL SELECT 1, g.ledger_id, 'ledger ' || g.ledger_id || ' ' || l.type || ': versions V26 attributes ' || count(*) FILTER (WHERE g.k = 'v') || ', records not drifted yet ' || count(*) FILTER (WHERE g.k = 'r') FROM (SELECT ledger_id, 'v' AS k FROM v26 UNION ALL SELECT ledger_id, 'r' FROM later) AS g JOIN app.ledger l ON l.id = g.ledger_id GROUP BY g.ledger_id, l.type) AS lines ORDER BY n, l" </dev/null
 ```
+
+## Re-running V26 by hand after a rollback below it (HIST-4 round e-3, D-1428, 2026-12-01)
+
+**When.** Only if production was rolled back below V26 (to an image before HIST-4 round e-2) and later upgraded again,
+and the read-only count of the section above, run after that upgrade, prints a non-zero "versions V26 attributes"
+figure. Flyway runs V26 once: an image before it, running in between, versions the drift of a record imported before
+D-1413 as nobody's again (op BASELINE, cause RECONCILE, no actor), at that record's next write or at its baseline job,
+and the new upgrade doesn't run V26 again. Such a version reads as another member's change (D-1308, D-1386), so that
+record's version restore is refused with `FAMILY_CHANGED_BY_OTHER`, and a book restore keeps it as KEPT_OTHER_MEMBER.
+
+**What it repairs.** Exactly what V26 repaired, with V26's own statement: a family record's second version, op BASELINE,
+cause RECONCILE, no actor, whose first version is a CREATE by an import (cause IMPORT, an actor) without a reference, and
+whose content is that CREATE's plus the reference and nothing else. That covers records not drifted yet at the first
+upgrade whose drift the old image wrote meanwhile, and records the old image imported meanwhile (its import creates
+them without the reference and stamps it without a version) once their drift is written. **What it doesn't.** A drift
+written as a version other than the second (a later version came first), a drift with any other difference (a write
+of the old image that changed a field too), a record whose content format changed between its two versions (15.17),
+and records not drifted yet: those need nothing here, the new image's `HistoryService.importDrift` attributes their
+drift when it is written. It changes no content, hash, revision or time, only `actor_kind`, `actor_member`, `cause`
+and `cause_batch`, and matches nothing a second time.
+
+**Who.** The operator, on the server, as the database role `finance` (the owner of `app.record_version`: disabling a
+trigger needs the table's owner; `finance_checks` is read only and can't). It changes state: never run as a test; it
+was checked only on a throwaway local container (below).
+
+Step 1, a fresh backup and its restore test (the block of 10.2 and 12.2, with `last-success` as in OPS-6's B5):
+
+```bash
+# On the server: a fresh dump and its restore test first
+cd /opt/finance-tracker && systemctl start pg-backup@finance.service && cat /var/backups/pg/finance/last-success && pg-restore-test finance </dev/null && ls -l /var/backups/pg/finance/ | tail -n 3
+```
+
+You should see `last_success=` a time just now, the restore test's table with every line `ok`, `PASS`, and the newest
+dumps. **Note the newest dump's name** (`finance-<date>T<hhmm>Z.dump`, the time in UTC): it is the way back if step 3
+goes wrong (the runbook's "Restore from a backup"). A `MISMATCH`: run the block again (someone wrote between the dump
+and the test); twice, or any other failure (no `PASS`, a failed unit): STOP, change nothing, send the output to the PM.
+
+Step 2, the count before: run the read-only block of the section above ("Read-only pre-checks for the next deploy
+(HIST-4 round e-2, D-1417, …)") and keep its output. Step 3, the statement: one transaction (`-1`), stopped at the
+first error (`ON_ERROR_STOP`), so it fails as a whole and leaves the trigger enabled if anything fails. Its first
+statement, `SET LOCAL lock_timeout = '5s'`, bounds the wait for the table's lock: `ALTER TABLE … DISABLE TRIGGER` waits
+for every open write of `record_version` and, while it waits, queues every later read and write of it behind it. It
+prints `SET`, `ALTER TABLE`, `UPDATE <n>`, `ALTER TABLE`, where `<n>` must equal the "versions V26 attributes to the
+importer" figure of step 2:
+
+```bash
+# On the server: changes state (attributes the versions to the importer)
+cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -1 -U finance -d finance -c "SET LOCAL lock_timeout = '5s'" -c "ALTER TABLE app.record_version DISABLE TRIGGER record_version_immutable" -c "UPDATE app.record_version v SET actor_kind = 'IMPORT', actor_member = c.actor_member, cause = 'IMPORT', cause_batch = c.cause_batch FROM app.record_version c WHERE v.record_type = 'FAMILY_RECORD' AND v.seq = 2 AND v.op = 'BASELINE' AND v.cause = 'RECONCILE' AND v.actor_member IS NULL AND c.ledger_id = v.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = v.record_id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND NOT c.content ? 'externalRef' AND jsonb_typeof(v.content -> 'externalRef') = 'string' AND v.content - 'externalRef' = c.content" -c "ALTER TABLE app.record_version ENABLE TRIGGER record_version_immutable" </dev/null
+```
+
+`ERROR:  canceling statement due to lock timeout`: a write held the table for more than 5 seconds; nothing changed
+(the transaction rolled back), and step 3 may be run again later, with step 2 first. Any other error: nothing changed
+either; send the output to the PM.
+
+Step 4, the count after: the same read-only block again; "versions V26 attributes" must be 0. "Records not drifted yet"
+stays as it was, by design: this statement doesn't touch them (they have no drift version yet), and the new image
+attributes each one's drift when it is written (`HistoryService.importDrift`); the figure falls only as those records
+are written or the baseline job runs. Then check the trigger is back, read only:
+
+```bash
+# On the server (read only)
+cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "SELECT tgname, tgenabled FROM pg_trigger WHERE tgname = 'record_version_immutable'" </dev/null
+```
+
+It must print `record_version_immutable|O`. Checked on throwaway local `postgres:17-alpine` containers (V1 to V25):
+- on the seed of the section above, the three statements with a failing `SELECT 1/0` before the last printed
+  `UPDATE 1`, `ERROR:  division by zero`, exit 1, and left 0 versions changed and the trigger `O`; the command
+  without `lock_timeout` printed `ALTER TABLE`, `UPDATE 1`, `ALTER TABLE`, exit 0, and the count after it printed
+  `versions V26 attributes to the importer 0, records not drifted yet 2` (per budget `0, 1` and `0, 1`);
+- with one such version and a second session holding `ROW EXCLUSIVE` on `app.record_version` (as an open write does),
+  the command as written printed `SET`, `ERROR:  canceling statement due to lock timeout`, exit 1, the version still
+  `RECONCILE` and the trigger `O`; after that session ended, the same command printed `SET`, `ALTER TABLE`,
+  `UPDATE 1`, `ALTER TABLE`, exit 0, the version `IMPORT` and the trigger `O`. (A session that only reads,
+  `ACCESS SHARE`, doesn't block `DISABLE TRIGGER`.)
 
 ## HIST-1's deploy checklist with the suite
 

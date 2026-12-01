@@ -1713,6 +1713,14 @@ Added in OPS-3 (2026-10-26; decided by the PM, as OPS-3's task states them)
 - D-1419 (manager, HIST-4 round e-2) A side changed by hand before a restore is not restamped: it stays a change in the app.
 - D-1420 (manager, HIST-4 round e-2) Only the restorer's own side is restamped; the other member's is not.
 - D-1421 (manager, HIST-4 round e-2) No rollback guard for V26; drift of a not-yet-drifted imported record is attributed by `HistoryService.importDrift`.
+- D-1422 (chat Claude, HIST-4 round e-3; amends D-1323 for this case only) A restore (version or book) whose target for a family or personal imported record is an import's CREATE version without the reference keeps the record's current import columns, so the next import matches it and makes no duplicate; no history edited (ADR 0006, 15.18).
+- D-1423 (manager, HIST-4 round e-3) `FamilyRestorePlanner` fills such a target's reference from the live record (and its hash) before planning, so outcome, `KEY_COLLISION` and the write agree; the target's cause comes from the statements that already read it (no statement more, D-1325).
+- D-1424 (manager, HIST-4 round e-3) A target that differs from the record only by the reference is UNCHANGED (nothing written).
+- D-1425 (open for the owner, HIST-4 round e-3) A record archived by a restore (columns NULL, D-1324) and restored to an old import's CREATE returns without a reference; the next import plans a second record, which the d3c import's reconciliation refuses (`CHECK_FAILED`). Options: leave it, give it the reference with the restore marker, or refuse such a restore with a blocker (ADR 0006, 15.18). Not changed until decided.
+- D-1426 (manager, HIST-4 round e-3) Personal entries have no such target: the import's create has written the reference in the entry's INSERT since before V19.
+- D-1427 (manager, HIST-4 round e-3) `FamilyImportSync.afterRestore` fails with `IllegalStateException` unless its UPDATE changes exactly one row.
+- D-1428 (manager, HIST-4 round e-3) After a rollback below V26 and a new upgrade, V26's statement is re-run by hand from the runbook (backup, counts, one transaction, as `finance`).
+- D-1429 (manager, HIST-4 round e-3) The RESTORE version holds the kept reference while the CREATE named in `restored_from` lacks it, by design (no history edits).
 
 ## Planned stages
 - F1: analysis and ADR 0003 (done).

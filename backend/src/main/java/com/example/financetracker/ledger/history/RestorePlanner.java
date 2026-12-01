@@ -328,9 +328,10 @@ public class RestorePlanner {
                         r.getBoolean("mine"), r.getString("other_name")))
                 .list();
         Map<Key, Target> targets = new HashMap<>();
+        Map<Key, String> causes = new HashMap<>();
         jdbc.sql("""
                 SELECT DISTINCT ON (v.record_type, v.record_id) v.id, v.record_type, v.record_id, v.op,
-                       v.content::text AS content, v.content_hash
+                       v.content::text AS content, v.content_hash, v.cause
                 FROM record_version v
                 WHERE v.ledger_id = :f AND v.revision <= :m AND v.record_type IN ('FAMILY_RECORD', 'FAMILY_CATEGORY')
                   AND (v.record_type, v.record_id) IN (SELECT c.record_type, c.record_id FROM record_version c
@@ -338,9 +339,12 @@ public class RestorePlanner {
                                                          AND c.record_type IN ('FAMILY_RECORD', 'FAMILY_CATEGORY'))
                 ORDER BY v.record_type, v.record_id, v.revision DESC, v.seq DESC""")
                 .param("f", f).param("m", m)
-                .query((r, n) -> targets.put(new Key(RecordType.valueOf(r.getString("record_type")),
-                        r.getLong("record_id")), new Target(r.getString("op"), read(r.getString("content")),
-                        r.getBytes("content_hash"), r.getLong("id"))))
+                .query((r, n) -> {
+                    Key key = new Key(RecordType.valueOf(r.getString("record_type")), r.getLong("record_id"));
+                    causes.put(key, r.getString("cause"));
+                    return targets.put(key, new Target(r.getString("op"), read(r.getString("content")),
+                            r.getBytes("content_hash"), r.getLong("id")));
+                })
                 .list();
         List<FamilyRestorePlanner.Candidate> candidates = new ArrayList<>();
         for (Changed c : changed) {
@@ -348,7 +352,7 @@ public class RestorePlanner {
             // A family record's removal keeps its content (deleted set); the planner reads the op and the flag.
             candidates.add(new FamilyRestorePlanner.Candidate(c.type(), c.id(), c.mine(), c.other(),
                     t == null ? null : t.op(), t == null ? null : t.content(), t == null ? null : t.hash(),
-                    t == null ? null : t.id()));
+                    t == null ? null : t.id(), causes.get(new Key(c.type(), c.id()))));
         }
         return new FamilyPlan(family, m, head, families.plan(family, row.name(), m, candidates, false));
     }
@@ -397,11 +401,11 @@ public class RestorePlanner {
             throw new NotFoundException("Family record " + recordId + " not found");
         }
         var row = jdbc.sql("""
-                SELECT id, revision, op, content::text AS content, content_hash FROM record_version
+                SELECT id, revision, op, content::text AS content, content_hash, cause FROM record_version
                 WHERE ledger_id = :f AND record_type = 'FAMILY_RECORD' AND record_id = :id AND seq = :seq""")
                 .param("f", f).param("id", recordId).param("seq", seq)
                 .query((r, n) -> new Object[] {r.getLong("revision"), r.getString("op"), r.getString("content"),
-                        r.getBytes("content_hash"), r.getLong("id")})
+                        r.getBytes("content_hash"), r.getLong("id"), r.getString("cause")})
                 .optional().orElseThrow(() -> new NotFoundException("Version " + seq + " of family record " + recordId
                         + " not found"));
         long revision = (long) row[0];
@@ -435,7 +439,8 @@ public class RestorePlanner {
                         r.getBoolean("any_other")))
                 .single();
         FamilyRestorePlanner.Candidate candidate = new FamilyRestorePlanner.Candidate(RecordType.FAMILY_RECORD,
-                recordId, true, null, (String) row[1], read((String) row[2]), (byte[]) row[3], (Long) row[4]);
+                recordId, true, null, (String) row[1], read((String) row[2]), (byte[]) row[3], (Long) row[4],
+                (String) row[5]);
         FamilyRestorePlanner.Plan part = families.plan(family, ledgerRow.name(), revision,
                 inconsistent ? List.of() : List.of(candidate), inconsistent, recordId);
         // A record changed by someone else is refused as a whole: its family writes don't count for D-1384 (D-1393).

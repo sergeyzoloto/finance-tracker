@@ -145,6 +145,9 @@ public class FamilyImportSync {
      * now and its row hash the restore marker, which no row of a file has: a re-import of a row that maps another side
      * writes it (D-337's WRITE), one that maps this side finds it equal and stamps it. A side changed by hand before the
      * restore, or one the restore didn't move, is left as it is.
+     *
+     * @throws IllegalStateException if the side row read by {@link #beforeRestore} isn't updated (as {@link #stamp}
+     *         fails on a missing record)
      */
     public void afterRestore(LedgerScope family, long recordId, RestoredSide before) {
         if (before == null || !before.untouched()) {
@@ -154,7 +157,7 @@ public class FamilyImportSync {
         if (after.equals(before.appHashBefore())) {
             return;
         }
-        jdbc.sql("""
+        int updated = jdbc.sql("""
                 UPDATE imported_family_side SET side_hash = :marker, app_hash = :appHash, imported_at = now()
                 WHERE ledger_id = :personal AND record_id = :recordId
                   AND EXISTS (SELECT FROM family_record r WHERE r.id = :recordId AND r.ledger_id = :familyId)""")
@@ -162,5 +165,10 @@ public class FamilyImportSync {
                 .param("personal", before.personalLedgerId()).param("recordId", recordId)
                 .param("familyId", family.ledgerId())
                 .update();
+        if (updated != 1) {
+            // beforeRestore read the row in this transaction, which holds the record: it can't be gone.
+            throw new IllegalStateException("The imported side of family record %d in ledger %d wasn't restamped "
+                    .formatted(recordId, before.personalLedgerId()) + "(" + updated + " rows)");
+        }
     }
 }

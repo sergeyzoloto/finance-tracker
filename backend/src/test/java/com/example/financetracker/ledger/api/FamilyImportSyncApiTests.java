@@ -228,6 +228,83 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
                         .formatted(byHand, byHand));
     }
 
+    @Autowired
+    private com.example.financetracker.ledger.history.HistoryJobs jobs;
+
+    /**
+     * A record as the image before D-1412 left an imported one: created by the import (CREATE, cause IMPORT, the
+     * importer) without its reference, then the old stamp's five columns written on the row, with no version.
+     */
+    private long importedBeforeD1412(String reference) {
+        long imported;
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.IMPORT, alice)) {
+            imported = transaction.execute(status -> records.createForImport(as(alice), access.personal(alice),
+                    new com.example.financetracker.ledger.family.NewFamilyRecord("EXPENSE",
+                            java.time.LocalDate.of(2026, 9, 10), groceries, new java.math.BigDecimal("12.00"), null, kid,
+                            null, false, null, null, null, null, null, false, null, null), null));
+        }
+        jdbc.sql("""
+                UPDATE family_record SET external_ref = ?, content_hash = ?, imported_version = version,
+                    imported_by_member_id = (SELECT id FROM ledger_member WHERE ledger_id = ? AND user_sub = ?),
+                    imported_at = now()
+                WHERE id = ? AND ledger_id = ?""").params(reference, ImportSync.contentHash("old"), family, alice,
+                imported, family).update();
+        return imported;
+    }
+
+    /** The record's versions: seq, op, cause, reference ("-" for none), whether Alice is the actor. */
+    private String versionsOf(long record) {
+        return jdbc.sql("""
+                SELECT string_agg(seq || ' ' || op || ' ' || cause || ' ' || coalesce(content->>'externalRef', '-')
+                                  || ' ' || coalesce(actor_member = (SELECT id FROM ledger_member
+                                                                     WHERE ledger_id = ? AND user_sub = ?), false),
+                                  ', ' ORDER BY seq)
+                FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ?""")
+                .params(family, alice, family, record).query(String.class).single();
+    }
+
+    /** D-1417 through the baseline job at a start (HistoryService.baseline): the drift is written as the importer's. */
+    @Test
+    void theBaselineJobWritesAnOldImportStampsDriftAsTheImporters() {
+        long imported = importedBeforeD1412("xls:job:1");
+        assertThat(versionsOf(imported)).isEqualTo("1 CREATE IMPORT - true");
+        jobs.baseline();
+        assertThat(versionsOf(imported)).isEqualTo("1 CREATE IMPORT - true, 2 BASELINE IMPORT xls:job:1 true");
+        // A second run finds nothing to write.
+        jobs.baseline();
+        assertThat(versionsOf(imported)).isEqualTo("1 CREATE IMPORT - true, 2 BASELINE IMPORT xls:job:1 true");
+    }
+
+    /**
+     * D-1417 through a restore (HistoryService.restored): a book restore archives a record the old image imported after
+     * the snapshot; its drift is written first, as the importer's, then the restore's ARCHIVE (without the reference,
+     * D-1324).
+     */
+    @Test
+    void aRestoreWritesAnOldImportStampsDriftAsTheImporters() throws IOException {
+        long snapshot = body(post(alice, "/api/snapshots", "{\"name\": \"Book\"}"), HttpStatus.CREATED).get("id")
+                .asLong();
+        long imported = importedBeforeD1412("xls:restore:1");
+        restoreAsAlice(snapshot);
+        assertThat(versionsOf(imported)).isEqualTo(
+                "1 CREATE IMPORT - true, 2 BASELINE IMPORT xls:restore:1 true, 3 ARCHIVE RESTORE - true");
+    }
+
+    /**
+     * D-1416, round e-3 (D-1427): a side row that {@code beforeRestore} read and the restore can't restamp fails the
+     * restore clearly, as {@code stamp} fails on a record it can't find, instead of leaving the side counted as edited.
+     */
+    @Test
+    void aRestampOfASideThatIsGoneFailsClearly() throws IOException {
+        long record = newRecord("14");
+        long personal = access.personal(alice).ledgerId();
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> sync.afterRestore(as(alice), record,
+                new FamilyImportSync.RestoredSide(personal, "not what the app holds", true))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("The imported side of family record %d in ledger %d wasn't restamped (0 rows)"
+                        .formatted(record, personal));
+    }
+
     /**
      * The restore marker as the family sync sees it (D-1323, D-1324): a stamped record created after a book snapshot is
      * archived by its restore (no record has the reference: NEW); the undo brings it back with the marker hash and

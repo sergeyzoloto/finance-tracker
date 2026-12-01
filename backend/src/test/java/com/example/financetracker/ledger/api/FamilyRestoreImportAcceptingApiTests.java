@@ -89,4 +89,39 @@ class FamilyRestoreImportAcceptingApiTests extends FamilyRestoreImportApiTests {
         ok(post(partner, "/api/family-ledgers/" + family + "/accept", "{}"));
         assertThat(derived(partnerMember, r)).isEqualTo(partnersEdited);
     }
+
+    /**
+     * D-1422 with D-1407: a version restore of a record imported before D-1413 to its CREATE; the re-import of the edited
+     * file is REPLANNED before the partner's Accept of the restore and after it, with no second record.
+     */
+    @Test
+    void anOldImportsCreateRestoredAndReImportedBeforeAndAfterTheOthersAccept() throws IOException {
+        importedAndClaimed();
+        long r = ownersRecord(ROW);
+        asImportedBeforeD1413(r);
+        String ref = (String) columns(r).get("external_ref");
+        ownersImport(ownersEditedFile(), false);
+        ok(post(partner, "/api/family-ledgers/" + family + "/accept", "{}"));
+
+        // Before: the restore is pending for him; the re-import is REPLANNED all the same.
+        familyVersionRestore(r, 1);
+        assertThat(columns(r).get("external_ref")).isEqualTo(ref);
+        assertThat(pending(partner)).containsExactly(r);
+        JsonNode before = ownersImport(ownersEditedFile(), false);
+        assertThat(sync(before, "replanned")).containsExactly(ROW);
+        assertThat(total(before, "created")).isZero();
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        ok(post(partner, "/api/family-ledgers/" + family + "/accept", "{}"));
+
+        // After: the restore again, his Accept, then the re-import.
+        familyVersionRestore(r, 1);
+        ok(post(partner, "/api/family-ledgers/" + family + "/accept", "{}"));
+        assertThat(pending(partner)).isEmpty();
+        assertThat(columns(r).get("external_ref")).isEqualTo(ref);
+        JsonNode after = ownersImport(ownersEditedFile(), false);
+        assertThat(sync(after, "replanned")).containsExactly(ROW);
+        assertThat(total(after, "created")).isZero();
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        assertThat(rowThreeRecords()).isEqualTo(1);
+    }
 }

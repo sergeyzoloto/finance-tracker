@@ -6,7 +6,9 @@ HIST-0, D-998 to D-1025 are HIST-0's own, D-1026 to D-1042 the owner's and the P
 [0006-measurements.md](0006-measurements.md). The decisions are listed in
 [requirements.md](../family-budget/requirements.md) (D-989 to D-1042). Round e-2 of HIST-4 (2026-12-01, 15.17)
 settled D-1413 and D-1416 and added D-1417 to D-1421; round e-3 (2026-12-01, 15.18) added D-1422 (amends D-1323 for
-restores to an old import's CREATE version) and D-1423 to D-1429 (D-1425 open for the owner).
+restores to an old import's CREATE version) and D-1423 to D-1429; round e-4 (2026-12-01, 15.19) resolved D-1425
+(confirmed by Sergey: option b) and added D-1430 to D-1433 (D-1433, a removal by a restore restamps the side, after
+review).
 
 ## 1. Context
 
@@ -1983,7 +1985,7 @@ such a returning record the reference of its row anyway (from the archived versi
 ref format `xls:<member>:<ID>`) with D-1323's restore marker, as a RETURNED record with a reference gets (third case);
 (c) refuse such a restore with a blocker that says the import would make the record again. Nothing is changed until
 he decides. A record deleted in the app (DELETED keeps its keys, D-1324) is RETURNED with its columns kept, and its
-re-import is UNCHANGED.
+re-import is UNCHANGED. **Resolved (confirmed by Sergey, round e-4, 15.19): option b.**
 
 **D-1429 (manager) The RESTORE version holds the reference while its `restored_from` doesn't, by design.** The
 RESTORE version's content is the record as written (with the kept reference, D-1422); `restored_from` names the CREATE
@@ -2040,7 +2042,7 @@ Tests: `FamilyRestoreImportApiTests` (also run with acceptance on by `FamilyRest
 `aBookRestoreToAnOldImportsCreateKeepsTheImportColumns` (amount edit, REPLANNED and RESTAMP, dry run and commit, his
 side restamped, the undo), `aVersionRestoreToAnOldImportsCreateKeepsTheImportColumns` (UNCHANGED while never drifted,
 then RESTORED, REPLANNED, RESTAMP), `aDeletedOldImportReturnedToItsCreateKeepsTheImportColumns`,
-`anArchivedOldImportRestoredToItsCreateHasNoReferenceAndTheImportMakesItAgain` (D-1425),
+`anArchivedOldImportRestoredToItsCreateHasNoReferenceAndTheImportMakesItAgain` (D-1425; replaced in e-4, 15.19),
 `anImportedPersonalEntrysCreateHoldsItsReference` (D-1426), `aPaidLaterSideIsComparedAsAnyOther` (D-1416 with "paid
 later"); `FamilyRestoreImportAcceptingApiTests.anOldImportsCreateRestoredAndReImportedBeforeAndAfterTheOthersAccept`
 (D-1407: REPLANNED before and after the partner's Accept, no second record); every one asserts the five columns set or NULL together and, where it imports, no second record. The old
@@ -2052,3 +2054,74 @@ IMPORT, the importer; a second run writes nothing) and through a restore (`Histo
 IMPORT before seq 3 ARCHIVE RESTORE), with the old record made as the e-2 test makes it (`createForImport` without a
 stamp, then the old stamp's UPDATE), and D-1427's failure. The runbook's count was run with a record not drifted yet
 (deploy/RUNBOOK.md, "Read-only pre-checks for the next deploy (HIST-4 round e-2, …)").
+
+### 15.19 Round e-4 (2026-12-01)
+
+**D-1425 resolved (confirmed by Sergey): option b.** A family record whose import columns are NULL now (archived,
+D-1324) and whose restore target is an import's CREATE without the reference (D-1422's shape) gets its row's reference
+again, taken from its own earlier versions, and is written as D-1323's third case: the five columns set, `content_hash
+= RESTORED_IMPORT_HASH`, `imported_by_member_id` the restorer, `imported_at = now()`, `imported_version` its new
+version. The next import matches it (RESTAMP for an equal row, EDITED for a differing one, as the marker isn't the file's hash, 15.7): no duplicate. Version
+and book restores alike; preview and write agree because the plan carries the content (D-1317).
+
+**D-1430 (manager) Which version supplies the reference.** The latest version (highest seq) of the same record whose
+content holds an `externalRef`: for an old import that is its drift version (BASELINE, cause IMPORT after D-1417, or the
+unrepaired RECONCILE) or a later UPDATE; the ARCHIVE version, written after the clearing, holds none. The import never
+changes a record's reference (D-1418), so every such version holds the same one, the reference its row has in the file;
+it is read from the record's own versions (`record_id` and `ledger_id`), so it can't be another record's. Whether
+another record holds it now is the plan's unique-key check: `KEY_COLLISION`, preview and write alike, nothing written
+(tested). `FamilyRestorePlanner.earlierReferences`: one set-based statement (`DISTINCT ON (record_id)`) for all such
+candidates of the plan, and none when there are none (D-1325).
+
+**D-1431 (manager) No version holds a reference.** The target is planned as it is (no reference: D-1323's first case,
+the record returns without one). Not reachable through the app: an old import's record gets a drift version holding
+the reference before any later version of it (`HistoryService.write`, `restored` and the baseline job all write the
+drift first, D-1417), and an ARCHIVE comes only from HIST-4's restores, which do. Only a history edited by hand could
+leave such a record.
+
+**D-1432 (manager) Another member as the original importer.** Not reachable with an archived old import's CREATE as the
+target: the drift version is the importer's (D-1417, or nobody's when unrepaired), so a version restore to seq 1 is
+refused with `FAMILY_CHANGED_BY_OTHER` (D-1386), and a book restore whose snapshot holds the CREATE as the record's
+target finds that drift after M and keeps the record (KEPT_OTHER_MEMBER, D-1291). If it were reached, the marker names
+the restorer as importer, as D-1323's third case does for any returning record.
+
+**D-1433 (manager; what D-1416 requires, corrected in review) A restore that removes a record restamps the
+restorer's side as one that returns it does.** An archive or a deletion by a restore is a restore (D-1416):
+`FamilyRecordService.removeForRestore` now reads the restorer's imported side before its write
+(`FamilyImportSync.beforeRestore`) and, after the posting, restamps it if it was as his import left it and the
+removal moved it (`afterRestore`: app hash = the side now, none; row hash = `RESTORED_IMPORT_HASH`). Every archived or
+deleted imported record, not only old imports. A side changed or removed by hand before the restore stays as it is
+(D-1419). In plain words: when a restore takes a record away and later brings it back, the member's payment stays away
+while the record is back ("paid later", D-1312, D-1365), but his books are still counted as untouched by him since his
+import; so the next import of his file writes his payment again as the file has it (D-337's WRITE): with the same file
+the record is RESTAMP and his payment comes back, with a changed file the record is EDITED (the marker isn't the file's
+hash, 15.7; not REPLANNED) and record and payment are written as the file has them; no "changed in the app", the
+reconciliation passes, no second record. If the restore's removal stays (no return), the archived record's keys are
+free (D-1324): the import makes the row anew (NEW) with its payment and passes; a DELETED one stays a deletion for every
+import (D-1324): its row is a conflict ("deleted in the app after its import") and, with the file's expense missing
+from the books, the reconciliation refuses the commit as before. The undo of the archive is a return like any other.
+Statements: `beforeRestore`'s lookup (one) per removed record, three more when it has a side row, as D-1416 already
+costs per restored record; fixed per record written, none per ledger more.
+
+**D-1430 note: can a record's reference change?** No path rewrites a family record's `external_ref` but the import's
+create (the INSERT, D-1413), the restore's write (from the plan's target, itself from versions) and the archive's
+clearing (NULL). `FamilyRestoreWriter` sets a `~restore~<id>` placeholder inside the write's transaction only to swap
+unique keys; `restoreRecord` overwrites it before any version is captured, so no version holds it. The claim of a place
+(D-174) changes the member, not the rows: the place's records keep `xls:<seat's member id>:<ID>`, and the claiming
+member's own imports use their own prefix. So every version of a record that holds a reference holds the same one,
+and D-1430's earlier version supplies the one its import gave it.
+
+Tests (`FamilyRestoreImportApiTests`, also run with acceptance on by `FamilyRestoreImportAcceptingApiTests`):
+`anArchivedOldImportVersionRestoredToItsCreateGetsItsReferenceBack` (version restore, preview and write counts equal),
+`anArchivedOldImportBookRestoredToItsCreateGetsItsReferenceBack` (book restore whose snapshot targets the CREATE), both
+followed by a dry run and a committed re-import whose reconciliation passes (the version restore with the same file:
+RESTAMP and his payment written again; the book restore with the amount-edited file: EDITED, record and payment as the
+file; `created` 0, no `appEdited`, the same record id, one record for the row, the five columns set, the marker
+replaced by the file's hash), `anArchivedOldImportWhoseReferenceIsHeldAgainMeetsKeyCollision`,
+`anArchivedImportedRecordsRowIsNewWithItsPayment` (archive, no return: NEW with its payment, check passing),
+`aRestoresDeletedOutcomeThenTheReImport` (DELETED: a conflict, `CHECK_FAILED`, no record created) and the e-2 test
+`anArchivedImportedRecordBroughtBackAndItsUndoKeepTheFiveImportColumnsTogether` (the undo of an archive: his side
+written again, one update, check passing). They replace e-3's test that expected a second
+record.
+
+Runbook: the manual V26 re-run says `SET LOCAL lock_timeout` takes effect only because of `-1`.

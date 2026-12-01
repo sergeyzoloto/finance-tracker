@@ -612,11 +612,14 @@ public class FamilyRecordService {
     /**
      * A book restore's DELETED or ARCHIVED record: soft-deleted as {@link #delete} does, with an ARCHIVED one's five
      * import columns cleared in the same statement (D-1324); its DELETE or ARCHIVE version holds the record as it is
-     * after the write; every member's entries of it go.
+     * after the write; every member's entries of it go. The restorer's imported side, if his import left it as it is,
+     * counts as untouched since import after the removal too (D-1416, D-1433: {@link FamilyImportSync#afterRestore}).
      *
      * @param archive true for ARCHIVED, false for DELETED (which keeps its import keys)
      */
     HistoryService.RestoreWrite removeForRestore(LedgerScope family, long recordId, boolean archive) {
+        // D-1416, D-1433: a removal is a restore too; the restorer's imported side, read before the write removes it.
+        FamilyImportSync.RestoredSide restorersSide = importSync.beforeRestore(family, recordId);
         jdbc.sql("""
                 UPDATE family_record
                 SET deleted_at = now(), deleted_by_member_id = :memberId, updated_by_member_id = :memberId,
@@ -633,6 +636,7 @@ public class FamilyRecordService {
                 archive ? "ARCHIVE" : "DELETE", live, null);
         stampRevision(family, recordId);
         posting.post(family, recordId, new FamilyPostingService.Unchanged());
+        importSync.afterRestore(family, recordId, restorersSide);
         return write;
     }
 

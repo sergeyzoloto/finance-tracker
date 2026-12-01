@@ -227,7 +227,12 @@ public class FamilyRestorePlanner {
         // The live state, set-based (D-1325): every record of F (for its keys and its category), the candidates'
         // shares, the members, the categories and the postings that use them, the candidates' payment links.
         Map<Long, Live> records = records(family);
-        candidates = candidates.stream().map(c -> keepingTheImportReference(c, records.get(c.id()))).toList();
+        Map<Long, String> earlierRefs = earlierReferences(family, candidates.stream()
+                .filter(c -> oldImportCreate(c) && records.get(c.id()) != null
+                        && records.get(c.id()).externalRef() == null)
+                .map(Candidate::id).toList());
+        candidates = candidates.stream().map(c -> keepingTheImportReference(c, records.get(c.id()), earlierRefs))
+                .toList();
         Map<Long, Map<Long, ShareRow>> liveShares = new HashMap<>();
         Map<Long, List<Object>> liveShareContent = new HashMap<>();
         candidateShares(family, m, only, liveShares, liveShareContent);
@@ -556,23 +561,54 @@ public class FamilyRestorePlanner {
         }
     }
 
+    /** D-1422's shape: a family record's target that is an import's CREATE version without the import reference. */
+    private static boolean oldImportCreate(Candidate c) {
+        return c.type() == RecordType.FAMILY_RECORD && "CREATE".equals(c.targetOp()) && "IMPORT".equals(c.targetCause())
+                && c.targetContent() != null && c.targetContent().get("externalRef") == null;
+    }
+
     /**
-     * D-1422: a target that is an import's CREATE version without the import reference (a record imported before
-     * D-1413, whose reference the import stamped afterwards) keeps the record's current reference, so the restore keeps
-     * its current import columns (D-1323's second case) and the next import matches it. Only such versions: any other
-     * target, and a record whose reference is NULL now (cleared since, D-1324), are planned as they are. In memory, from
-     * what the plan reads anyway (D-1325).
+     * D-1422, D-1425: a target that is an import's CREATE version without the import reference (a record imported
+     * before D-1413, whose reference the import stamped afterwards) gets the record's reference: its current one, so the
+     * restore keeps its current import columns (D-1323's second case), or, when the columns are NULL now (cleared by an
+     * archive, D-1324), the latest one its own earlier versions hold, so the restore sets them with the restore marker
+     * (D-1323's third case). Any other target, and a record none of whose versions holds a reference, is planned as it
+     * is. In memory, from what the plan reads, and {@link #earlierReferences} (D-1325).
      */
-    private static Candidate keepingTheImportReference(Candidate c, Live live) {
-        if (c.type() != RecordType.FAMILY_RECORD || !"CREATE".equals(c.targetOp())
-                || !"IMPORT".equals(c.targetCause()) || c.targetContent() == null
-                || c.targetContent().get("externalRef") != null || live == null || live.externalRef() == null) {
+    private static Candidate keepingTheImportReference(Candidate c, Live live, Map<Long, String> earlierRefs) {
+        if (!oldImportCreate(c) || live == null) {
+            return c;
+        }
+        String ref = live.externalRef() != null ? live.externalRef() : earlierRefs.get(c.id());
+        if (ref == null) {
             return c;
         }
         Map<String, Object> content = new LinkedHashMap<>(c.targetContent());
-        content.put("externalRef", live.externalRef());
+        content.put("externalRef", ref);
         return new Candidate(c.type(), c.id(), c.mine(), c.otherMember(), c.targetOp(), content,
                 Canonical.hash(content), c.targetVersionId(), c.targetCause());
+    }
+
+    /**
+     * D-1425: for these records (D-1422's shape, columns NULL now), the reference of each one's latest version that holds
+     * one, by record id: one statement for all of them, none when there are none (D-1325). A record's versions are its
+     * own, so the reference is the one its import gave it; whether another record holds it now is KEY_COLLISION's.
+     */
+    private Map<Long, String> earlierReferences(LedgerScope family, List<Long> ids) {
+        Map<Long, String> refs = new HashMap<>();
+        if (ids.isEmpty()) {
+            return refs;
+        }
+        jdbc.sql("""
+                SELECT DISTINCT ON (record_id) record_id, content ->> 'externalRef' AS ref
+                FROM record_version
+                WHERE ledger_id = :ledgerId AND record_type = 'FAMILY_RECORD' AND record_id IN (:ids)
+                  AND content ->> 'externalRef' IS NOT NULL
+                ORDER BY record_id, seq DESC""")
+                .param("ledgerId", family.ledgerId()).param("ids", ids)
+                .query((r, n) -> refs.put(r.getLong("record_id"), r.getString("ref")))
+                .list();
+        return refs;
     }
 
     /** A family record as it is now: its row, deleted or not, and its import key. */

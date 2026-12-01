@@ -3,6 +3,30 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 round e-4: a returning record gets its import reference back
+
+Committed as `HIST-4 round e-4: a returning record gets its import reference back`, the commit that adds this entry.
+
+**Changes**
+- D-1425, option b (confirmed by Sergey): a family record whose import columns were cleared, restored to an import's first version without the reference, gets the reference from its own earlier versions (D-1430, manager) with the restore marker, so the next import matches it and makes no duplicate. If another record holds that reference now, the restore is refused with `KEY_COLLISION`.
+- Fix required by D-1416 (D-1433, manager): a restore that removes an imported record (`ARCHIVED` or `DELETED`) leaves the restoring member's side counted as untouched since import, so a later import writes their payment again. Before, the payment stayed "paid later" for good and a changed file's side was never written. A side changed or removed by hand stays as it is (D-1419). It applies to every imported record, not only old imports.
+- A re-import of a changed file after such a return plans `EDITED` (the record holds the restore marker); the file's values are written.
+- `deploy/RUNBOOK.md`: `SET LOCAL lock_timeout` in the manual V26 re-run takes effect only because of `-1`.
+- Tests: extended `FamilyRestoreImportApiTests` (also run with acceptance on by its subclass).
+- ADR 0006 section 15.19 with D-1430 to D-1433; `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`. No migration.
+
+**Verified**
+- Developer's targeted runs (`cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1 -Dtest=...`): first: exit 0, `Tests run: 171, Failures: 0, Errors: 0, Skipped: 0`; after the review fix: exit 0, `Tests run: 209, Failures: 0, Errors: 0, Skipped: 0`.
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`, on the final code: exit 0, 541 s, `Tests run: 1119, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. Before the review fix: exit 0, 513 s, `Tests run: 1115, Failures: 0, Errors: 0, Skipped: 0`. One wording fix in the ADR was made after that run.
+- The runbook note was checked on a throwaway local PostgreSQL. Nothing was run on a server.
+- Strict review: round 1 REJECTED (the restoring member's side was not left untouched by an archive, against D-1416), round 2 APPROVED with no blocker.
+- No deploy script changed, so no deploy tests. No frontend change and no e2e run.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- Review minor points: no assertion on the side row after a `DELETED` outcome; no test of a second removal of an already marked side; the statement-count tests may not cover a removed record with an imported side.
+- Part f of section 15.
+
 ## 2026-12-01 · HIST-4 round e-3: restoring to an import's first version, and the review points
 
 Committed as `HIST-4 round e-3: restoring to an import's first version, and the review points`, the commit that adds this entry.

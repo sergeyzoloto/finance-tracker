@@ -2030,6 +2030,12 @@ importer" figure of step 2:
 cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -1 -U finance -d finance -c "SET LOCAL lock_timeout = '5s'" -c "ALTER TABLE app.record_version DISABLE TRIGGER record_version_immutable" -c "UPDATE app.record_version v SET actor_kind = 'IMPORT', actor_member = c.actor_member, cause = 'IMPORT', cause_batch = c.cause_batch FROM app.record_version c WHERE v.record_type = 'FAMILY_RECORD' AND v.seq = 2 AND v.op = 'BASELINE' AND v.cause = 'RECONCILE' AND v.actor_member IS NULL AND c.ledger_id = v.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = v.record_id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND NOT c.content ? 'externalRef' AND jsonb_typeof(v.content -> 'externalRef') = 'string' AND v.content - 'externalRef' = c.content" -c "ALTER TABLE app.record_version ENABLE TRIGGER record_version_immutable" </dev/null
 ```
 
+`SET LOCAL` lasts only to the end of its transaction, so the timeout covers the `ALTER TABLE` only because `-1` runs
+all four statements in one transaction: without `-1` psql runs each `-c` in a transaction of its own, PostgreSQL
+answers `WARNING:  SET LOCAL can only be used in transaction blocks`, and the `ALTER TABLE` waits without a limit.
+Never drop `-1`. (Checked in a throwaway `postgres:17-alpine`: without `-1`, `SET LOCAL lock_timeout = '5s'` then
+`SHOW lock_timeout` printed that warning and `0`; with `-1`, `5s`.)
+
 `ERROR:  canceling statement due to lock timeout`: a write held the table for more than 5 seconds; nothing changed
 (the transaction rolled back), and step 3 may be run again later, with step 2 first. Any other error: nothing changed
 either; send the output to the PM.

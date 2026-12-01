@@ -3,6 +3,27 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 part f: random tests of book and version restores
+
+Not committed yet.
+
+**Changes**
+- New `BookRestoreStateRandomTests` and `BookRestoreStateRandomAcceptingTests` (acceptance on), seed 20261201, four rounds of a fixed script plus random steps: two members, personal and family edits, generated import files, snapshots, book restores, personal and family version restores, undos. After each restore and undo, D-1326 items 1 to 5 are checked; allowed differences only as D-1405 lists them. Refusals count only if the 422 blockers equal the preview and nothing changed; counted per code. One `BOOK-RESTORE-RANDOM` summary line per run; the run asserts the important paths were reached.
+- `FamilyRecordRandomTests` (and Accepting): a restore step (snapshot, restore, half of them undone, refusals checked) from its own `Random(seed+2)`; the fingerprint is updated.
+- `HistoryOracle.verify` counted ARCHIVE versions as live; it now treats them as removals, as `LedgerState` does (D-1442).
+- D-1436 (Sergey, option a) amends D-1326 items 2 and 5: a record a restore deletes or leaves deleted keeps its current fields; only the deleted flag and the import reference (the deleter too in item 5) are compared for it. The random run found this contradiction between D-1309 and D-1326. No production code, no migration.
+- ADR 0006 15.20 with D-1434 to D-1443, `requirements.md`, `test-catalog.md`.
+
+**Verified**
+- Full tier `cd backend && ./mvnw -B clean verify`: first run exit 1, `Tests run: 1121, Failures: 2` (the two new classes, D-1436 only). After the amendment: exit 0, 892 s, `Tests run: 1121, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`; seed 20261201 at scale 1.0 passes (plain: 40 book restores, 28 family and 21 personal version restores, 44 undos; accepting: 44, 36, 19, 38).
+- Strict review: APPROVED, no blocker.
+- No e2e run: tests only, no behaviour change.
+
+**Open**
+- Not covered: partner imports, settlements made in the app, other currencies (D-1366), family category create and archive, membership changes.
+- Review minors: item 1's KEPT set comes from the production planner (as in the 2b oracle); `paymentLater` is checked with `>=` when a restore also writes a settlement; the deleted flag is read from the row text; the refusal check in `FamilyRecordRandomTests` compares only reason and message.
+- Part f is not committed.
+
 ## 2026-12-01 · HIST-4 round e-4: a returning record gets its import reference back
 
 Committed as `HIST-4 round e-4: a returning record gets its import reference back`, the commit that adds this entry.

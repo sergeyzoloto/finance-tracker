@@ -8,7 +8,7 @@ HIST-0, D-998 to D-1025 are HIST-0's own, D-1026 to D-1042 the owner's and the P
 settled D-1413 and D-1416 and added D-1417 to D-1421; round e-3 (2026-12-01, 15.18) added D-1422 (amends D-1323 for
 restores to an old import's CREATE version) and D-1423 to D-1429; round e-4 (2026-12-01, 15.19) resolved D-1425
 (confirmed by Sergey: option b) and added D-1430 to D-1433 (D-1433, a removal by a restore restamps the side, after
-review).
+review); part f (2026-12-01, 15.20) added the random tests and D-1434 to D-1443 (D-1436 resolved, confirmed by Sergey: option a).
 
 ## 1. Context
 
@@ -956,7 +956,8 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 
 Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
 15.12), part c built (2026-11-27, section 15.13), part d-1 built (2026-11-29, section 15.14), part d-2 built
-(2026-12-01, section 15.15), part e built (2026-12-01, section 15.16), part f not built. Section 10 holds the
+(2026-12-01, section 15.15), part e built (2026-12-01, section 15.16), part f built (2026-12-01, section 15.20; D-1436
+resolved: option a). Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -1286,7 +1287,9 @@ member id in F:
   2. for each family ledger F: every record not KEPT_OTHER_MEMBER equals its state at M in its family fields (type,
      date, category, payer, payee, amount, currency, split method and basis, comment, deleted, external ref), with the
      shares recomputed for today's members; a record created after M by him is soft-deleted with no import keys; every
-     KEPT_OTHER_MEMBER record is byte for byte as before the restore;
+     KEPT_OTHER_MEMBER record is byte for byte as before the restore. (Amended by D-1436, 15.20: a record deleted at M
+     and deleted after the restore, DELETED or UNCHANGED, keeps its current fields; only `deleted`, the deleter and
+     the import reference are compared.)
   3. every member's derived entries (FAMILY_* entries, links, openings) equal what posting every live record of F now
      gives: the test re-posts F into a fresh copy and compares, or, equivalently, the existing `FamilyInvariants` and
      D-10 checks pass for every member who is caught up (acceptance on: after each one's Accept);
@@ -1294,11 +1297,12 @@ member id in F:
   5. undo (D-1322) with no change in between gives back the state before the restore in every ledger (records and
      derived entries), except that the versions and runs of both restores remain. (Amended by D-1405, 15.16: the
      payment account, the paying side and the import stamps may differ too, as D-1312, D-1366 and D-1323 say; the
-     oracle lists them as allowed differences.)
+     oracle lists them as allowed differences.) (Amended by D-1436, 15.20: a record deleted before the restore and
+     after the undo keeps its current fields; only `deleted`, the deleter and the import reference are compared.)
   `LedgerState` gets a family variant (`at(ledgerId, revision, types)` with FAMILY_RECORD and FAMILY_CATEGORY, keeping
   the soft-deleted records with their `deleted` flag) for 2.
   (Item 3's two options are settled by D-1410, 15.16: the existing `FamilyInvariants` plus explicit "paid later"
-  checks.)
+  checks.) (Built by part f, 15.20, `BookRestoreStateRandomTests`.)
 
 ### 15.10 Implementation parts (point 9)
 
@@ -1345,7 +1349,7 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
   changes by both, imports, snapshots, restores and undos, the oracle of D-1326 after each, acceptance off and on), and a
   restore step added to `FamilyRecordRandomTests`' operation mix. Tier: targeted at `-Dtests.random.scale=0.1`, then
   full (new random code). (Settled further by D-1408 to D-1411, 15.16: refusals as valid outcomes, version restores as
-  random operations, the derived-entry checks, the size of the random imports.)
+  random operations, the derived-entry checks, the size of the random imports.) (Built 2026-12-01, section 15.20.)
 - **D-1333 (manager) Frontend and e2e are a separate part** after a to f (the preview's KEPT_OTHER_MEMBER list,
   skipped budgets, "paid later" count; FAMILY_RESTORED rows; one e2e spec for two accounts under `E2E_FAMILY=on`).
   (15.16: D-1322's preview wording "changed by <member> after your restore; left as it is" is not built: the preview
@@ -2125,3 +2129,120 @@ written again, one update, check passing). They replace e-3's test that expected
 record.
 
 Runbook: the manual V26 re-run says `SET LOCAL lock_timeout` takes effect only because of `-1`.
+
+### 15.20 Part f as built (2026-12-01)
+
+`BookRestoreStateRandomTests` and `BookRestoreStateRandomAcceptingTests` (acceptance on) carry out D-1332 with D-1326's
+oracle and D-1408 to D-1411. Per round, D3c's budget (as `MemberImportApiTest` builds it): the owner's first import with
+the place's rows, the partner's claim of the place, the partner made an owner too (D-14). Then a fixed script and a random
+tail of steps by both members: family expenses and incomes created, changed by their payer (date, amount, comment,
+payment account or "paid later") or by the other owner (comment, category, split), deleted; family categories renamed;
+personal entries created, changed, deleted; personal accounts created, archived at zero, brought back; the owner's imports
+of generated files, committed or as a dry run; book snapshots; book restores of a random snapshot of the restorer's own
+(BEFORE_RESTORE ones included); version restores of a random family record and a random personal entry to a random
+version; and the undo right after a restore now and then. After each step `FamilyInvariants` (with acceptance on, after
+everybody's Accept three steps in four, else `checkAccepting`).
+
+After each restore and undo:
+
+1. the restorer's personal ledger is `LedgerState.at(personal, N)` but the plan's KEPT records (2b's oracle), and the
+   other member's personal records are as before;
+2. per budget, KEPT_OTHER_MEMBER is computed by the test (a version after M whose actor is anyone else or nobody,
+   D-1308, D-1354) and must be the preview's list; those records are byte for byte as before (row and shares); every
+   other record's content (`RecordContents`: type, date, category, payer, payee, amount, currency, split method,
+   comment, deleted, external ref, shares with their basis) is its content at M, but a record deleted at M and after
+   the restore, whose reference alone is compared (D-1436); a record with no version at M is soft-deleted with all five
+   import columns NULL; every family category not kept is as at M;
+3. once everybody is caught up, `FamilyInvariants` and the "paid later" checks (D-1439), and no soft-deleted record
+   keeps a posted link;
+4. `/api/reports/integrity?history=true` is empty for both members (their personal ledgers and the budget's history);
+5. an undo with nothing in between gives back the book of before the restore (D-1437's allowed differences only; a
+   record deleted before and after is compared by its deletion, deleter and reference, D-1436).
+
+A version restore has its own expected state (D-1438). A refused restore is checked as D-1408 says (D-1440). The five
+import columns are set or NULL together after every import and restore. One line per run, `BOOK-RESTORE-RANDOM <class>
+seed …, scale …, rounds …: operations {…}; seen {…}; refusals {…}`, gives the counts of each operation, of what the run
+reached and of the refusals per code; the run fails unless it reached a book restore, an undo compared, a family and a
+personal version restore, a committed import, KEPT_OTHER_MEMBER, "paid later" after a restore and after an undo,
+ARCHIVED, RETURNED, RESTORED and a refusal with FAMILY_CHANGED_BY_OTHER.
+
+`FamilyRecordRandomTests` (and its accepting variant) gets a restore step (D-1441). The test helper
+`HistoryOracle.verify` reads ARCHIVE as a removal (D-1442).
+
+Decisions (manager):
+
+- **D-1434 (manager) Seeds and size.** A fixed class seed, 20261201, round r using seed + r (as the F-series random
+  classes; `tests.random.seed` replays a run); 4 rounds of a fixed script and 60 random steps at full volume
+  (`RandomVolume.rounds`, `count`: 1 round and 6 steps at scale 0.1), about as many operations as
+  `FamilyLifecycleRandomTests`. The script makes the reach assertions hold at every scale and seed: records of both, a
+  snapshot, the partner's comment on the owner's record (KEPT_OTHER_MEMBER), the owner's deletion of a record (RETURNED to
+  "paid later"), a comment change (RESTORED), a new record and an import (ARCHIVED), the owner's book restore and its
+  undo (the archived record back on "paid later", D-1405), a version restore of the owner's record that the partner
+  changed (FAMILY_CHANGED_BY_OTHER), the partner's version restore with its undo, a personal version restore with its
+  undo.
+- **D-1435 (manager) Imports (D-1411).** The owner's D3c file, generated anew for each import: row 3's date moved
+  within February and its amount changed now and then, and up to three new family expenses (IDs 16 to 18, invented
+  amounts, dated in February or March up to the file's last day), each kept in later files once in, its date or amount
+  changed now and then (`ImportFixtures.edited`, `line`, `withLine`). Records and entries made in the app are dated
+  from 2024-03-11, after the file's last row, where the import's reconciliation stops, and a payer's change or deletion
+  takes a record made in the app three times in four; otherwise most imports would be refused (CHECK_FAILED) for the
+  app's own changes, which a first run showed. A refused or aborted import, and a dry run, change nothing (the import's
+  batch row and its event aside).
+- **D-1436 (resolved, confirmed by Sergey: option a) A removed record's other fields.** Found by the plain class at
+  full volume, seed 20261201 (round 0, step 11 through item 2; step 32 through item 5); minimal sequence (a throwaway
+  test, one member, expense r dated 2026-09-10): snapshot S; r's date to 2026-09-20; delete r; restore S (r RETURNED,
+  2026-09-10); undo (r DELETED, still 2026-09-10, where before the restore it was deleted with 2026-09-20). The write
+  follows D-1309 and D-1317 (DELETED sets the deletion only); D-1326 asked for every field. Options were (a) amend
+  D-1326, (b) write the target's fields with the deletion. **Decision (a), no production change:** a record a restore
+  deletes (DELETED) or leaves deleted (UNCHANGED, deleted then and now) keeps its current fields; for it the oracle
+  compares only `deleted`, `deleted_by_member_id` (item 5) and the import reference (D-1324), not its date, amount,
+  other fields or shares, in item 2 (state at M) and item 5 (the undo). Every other record stays fully compared. The
+  run counts these comparisons ("deleted fields not compared"). D-1309's DELETED is as written.
+- **D-1437 (manager) Item 5's comparison.** The book: both members' personal records (`RecordContents`), every family
+  record's row and shares, the family categories, every attached link with its entry (kind, date, memo, payee, the
+  postings' account, currency, amount, category, counterparty) and whether it is system-owned. Left out as the
+  history's own bookkeeping, which item 5 itself excludes ("the versions and runs of both restores remain"): `version`,
+  `last_revision`, `updated_at` and `updated_by_member_id` of records and shares, and the time in `deleted_at` (whether
+  the record is deleted, and `deleted_by_member_id`, are compared). Allowed differences (D-1405), each counted: the
+  stamps `content_hash`, `imported_version`, `imported_by_member_id`, `imported_at` (D-1323; `external_ref` is
+  compared); the paying member's PAYMENT or SETTLEMENT link (D-1358's paying member: the payer, or the settlement's
+  recorder when a side) system-owned on "paid later" where it was on an account before (D-1312, D-1365). The paying
+  side's columns (`original_amount`, `original_currency`, the rate, D-1366) are compared: every record the test makes
+  is in euros on euro accounts, so D-1366's case is not reached and needs no exclusion. The imported side rows
+  (`imported_family_side`, D-1416, D-1433) are not part of the book.
+- **D-1438 (manager) A version restore's expected state.** FAMILY_CHANGED_BY_OTHER is in the preview exactly when a
+  version of the record with a higher seq has another actor or none (D-1386, computed by the test). Written: every
+  other family record byte for byte as before, both members' personal records as before (D-1387); the record's content
+  is the chosen version's; a DELETE or ARCHIVE target (or one whose content is deleted) removes a live record with its
+  other fields as they are (D-1388, D-1376; ARCHIVE also clears the five import columns) and leaves a removed one byte for
+  byte. A personal entry's version restore: the entry is the chosen version's content or gone (a DELETE target), every
+  other personal record and the budget as before. The undo of either is checked as a book restore plus item 5.
+- **D-1439 (manager) "Paid later" (D-1410).** For every expense or income a restore wrote (RESTORED, RETURNED) whose
+  payer has an account, is ACTIVE and is posted on its date: if his payment had an entry before the restore, it keeps its
+  accounts (D-1312, D-1365); if not, its link is system-owned and posts on UNSPECIFIED_PAYMENTS; the preview's
+  `paymentLater` equals that count (at least it when a settlement was written, whose paying side the test doesn't
+  follow). Checked only for restores made with everybody caught up (with acceptance on, a quarter of the restores are
+  not, D-1443).
+- **D-1440 (manager) Refusals (D-1408).** The write answers 422 with the preview's blockers in the same order (code,
+  record type and id, message), and nothing changes: `digestOf` of both members (every table they own or share, record
+  versions, events and the ledgers' revisions included), their snapshots, the restore runs and the notifications.
+  Counted per code.
+- **D-1441 (manager) The restore step of `FamilyRecordRandomTests`.** From a sequence of its own (seed + 2), so the seed's
+  other draws stay as they were: after each operation, one time in ten a member takes a book snapshot, one in ten he
+  restores one of his own (D-1315), and half of those restores are undone at once; a refusal is checked as D-1440 (both
+  users' digests); the model (live records, settlements, versions, placed sides) is read again from the database after a
+  restore. The restores change what later operations meet, so the full-volume fingerprint changed (the old counts are
+  kept in a comment): 29 restores, 9 undos, 3 refusals, 22 snapshots among 240 operations.
+- **D-1442 (manager) `HistoryOracle.verify` reads ARCHIVE as a removal**, as `LedgerState` does (D-1008): it predated
+  HIST-4's ARCHIVE op and read an archived family record's version (content deleted) as live, which the restore step
+  showed.
+- **D-1443 (manager) Acceptance on.** Every family write and import is made by a member caught up first; a quarter of
+  the random restores are made without everybody accepting first, so FAMILY_PENDING_CHANGES (D-1359) is reached; items 1,
+  2 and 4 are checked for them, item 3 after everybody's Accept, but neither the "paid later" before-and-after check nor
+  an undo comparison (there is no caught-up state before them).
+
+Not covered by part f: imports by the partner (only the owner's file); settlements made in the app (only D3c's imported
+ones, which restores do touch); records in other currencies or paid from accounts in another currency (D-1366); family
+categories created, archived or deleted (only renamed); membership changes (leaving, returning, so `recalculated`
+shares and FAMILY_MEMBER_NOT_ACTIVE, FAMILY_JOINED_AFTER, FAMILY_RECORD_FROZEN are not reached); D-1384's refusal
+(INVALID_TARGET) was not reached in the runs reported, as the accounts are seldom at zero.

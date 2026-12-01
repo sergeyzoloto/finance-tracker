@@ -52,7 +52,8 @@ final class HistoryOracle {
                                  AND w.record_id = v.record_id AND w.revision <= ?)""")
                 .param(snapshot.ledgerId()).param(snapshot.revision()).param(snapshot.revision())
                 .query((row, n) -> {
-                    if (!"DELETE".equals(row.getString("op"))) {
+                    // A removal, DELETE or (HIST-4's restores, D-1309) ARCHIVE, as LedgerState reads them (D-1008).
+                    if (!"DELETE".equals(row.getString("op")) && !"ARCHIVE".equals(row.getString("op"))) {
                         history.put(row.getString("record_type") + ":" + row.getLong("record_id"),
                                 Canonical.canonicalize(row.getString("content")));
                     }

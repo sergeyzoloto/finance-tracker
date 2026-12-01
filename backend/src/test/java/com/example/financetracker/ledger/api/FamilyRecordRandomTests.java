@@ -32,7 +32,8 @@ import org.springframework.http.HttpStatus;
  * ({@link FamilyInvariants}): the balances sum to zero, each debt account shows its member's family balance on every
  * record's date, and every posted entry balances; and since F6c the family report agrees with the balances and with each
  * member's personal cash flow (E1, E3; {@link #checkFamilyReport}), and since UX-1 each member's cash flow scopes add up
- * to the whole (D-302, {@link #checkCashFlowScopes}).
+ * to the whole (D-302, {@link #checkCashFlowScopes}). Since HIST-4 part f a restore step from a sequence of its own:
+ * book snapshots, book restores of them and undos, a refused restore changing nothing (D-1332, D-1408, D-1441).
  */
 @Tag("random")
 class FamilyRecordRandomTests extends LedgerApiTest {
@@ -45,6 +46,11 @@ class FamilyRecordRandomTests extends LedgerApiTest {
     private final Random random = new Random(seed);
     /** A sequence of its own for the refunds, so that adding them left the seed's other operations as they were. */
     private final Random refunds = new Random(seed + 1);
+    /**
+     * A sequence of its own for the book snapshots and restores (HIST-4 part f, D-1332), so that adding them left the
+     * seed's other draws as they were.
+     */
+    private final Random restores = new Random(seed + 2);
     private final String alice = newUser();
     private final String bob = newUser();
 
@@ -287,6 +293,13 @@ class FamilyRecordRandomTests extends LedgerApiTest {
             // E1's report against the balances, and E3's check for both members with an account (F6c).
             checkFamilyReport(i % 2 == 0 ? alice : bob, family,
                     Map.of(alice, LocalDate.of(2026, 9, 1), bob, LocalDate.of(2026, 9, 1)));
+            // HIST-4 part f (D-1332): now and then a book snapshot, or a book restore of one with its undo at times.
+            if (restoreStep(family, users, live, settlements, done)) {
+                invariants(family);
+                checkHistory(family);
+                checkFamilyReport(i % 2 == 0 ? alice : bob, family,
+                        Map.of(alice, LocalDate.of(2026, 9, 1), bob, LocalDate.of(2026, 9, 1)));
+            }
         }
 
         snapshots.forEach(snapshot -> HistoryOracle.verify(jdbc, snapshot));
@@ -311,17 +324,122 @@ class FamilyRecordRandomTests extends LedgerApiTest {
                 .isEqualTo(live.size() + settlements.size());
     }
 
+    /** Each member's book snapshots, BEFORE_RESTORE ones included. */
+    private final Map<String, List<Long>> bookSnapshots = new LinkedHashMap<>();
+
+    /**
+     * The restore step (HIST-4 part f, D-1332), from its own sequence: one time in ten a member takes a book
+     * snapshot, one in ten restores one of his own (D-1315), and half of those restores are undone at once (D-1322).
+     * A restore is either done (200) or refused, its write with the preview's blockers and nothing changed (D-1408).
+     * The records' versions, the deletions a restore made or undid and the settlements' placed sides are read again
+     * afterwards, as the later operations need them.
+     *
+     * @return whether it changed the books (a restore or an undo was written)
+     */
+    private boolean restoreStep(long family, Map<Long, String> users, Map<Long, Live> live,
+            Map<Long, Settlement> settlements, Map<String, Integer> done) throws IOException {
+        int roll = restores.nextInt(20);
+        String user = restores.nextBoolean() ? alice : bob;
+        List<Long> own = bookSnapshots.computeIfAbsent(user, u -> new ArrayList<>());
+        if (roll < 2) {
+            own.add(body(post(user, "/api/snapshots", "{}"), HttpStatus.CREATED).get("id").asLong());
+            done.merge("book snapshot", 1, Integer::sum);
+            return false;
+        }
+        if (roll > 3 || own.isEmpty()) {
+            return false;
+        }
+        long snapshot = own.get(restores.nextInt(own.size()));
+        Long before = restore(user, snapshot, done);
+        if (before != null && restores.nextBoolean()) {
+            own.add(before);
+            Long again = restore(user, before, done);
+            assertThat(again).as("the undo of a restore with nothing in between").isNotNull();
+            done.merge("undo", 1, Integer::sum);
+        } else if (before != null) {
+            own.add(before);
+        }
+        if (before == null) {
+            return false;
+        }
+        resync(family, users, live, settlements);
+        return true;
+    }
+
+    /** A book restore by the user: its BEFORE_RESTORE snapshot, or null when it is refused as D-1408 says. */
+    private Long restore(String user, long snapshot, Map<String, Integer> done) throws IOException {
+        JsonNode preview = ok(post(user, "/api/snapshots/" + snapshot + "/restore-preview", "{}"));
+        List<String> blockers = FamilyRestoreApplyApiTests.blockers(preview);
+        String body = FamilyRestoreApplyApiTests.at(preview);
+        if (!blockers.isEmpty()) {
+            Map<String, String> before = new LinkedHashMap<>(digestOf(alice));
+            digestOf(bob).forEach((table, digest) -> before.put("bob " + table, digest));
+            JsonNode refused = body(post(user, "/api/snapshots/" + snapshot + "/restore", body),
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+            List<String> written = new ArrayList<>();
+            refused.get("blockers").forEach(b -> written.add(b.get("reason").asText() + ": "
+                    + b.get("message").asText()));
+            assertThat(written).as("the write's blockers are the preview's (D-1408)").isEqualTo(blockers);
+            Map<String, String> after = new LinkedHashMap<>(digestOf(alice));
+            digestOf(bob).forEach((table, digest) -> after.put("bob " + table, digest));
+            assertThat(after).as("a refused restore changes nothing (D-1408)").isEqualTo(before);
+            done.merge("restore refused", 1, Integer::sum);
+            return null;
+        }
+        JsonNode result = ok(post(user, "/api/snapshots/" + snapshot + "/restore", body));
+        done.merge("restore", 1, Integer::sum);
+        return result.get("beforeSnapshotId").asLong();
+    }
+
+    /** The model after a restore: the live records and settlements as the family ledger holds them now. */
+    private void resync(long family, Map<Long, String> users, Map<Long, Live> live,
+            Map<Long, Settlement> settlements) {
+        Map<Long, Live> records = new LinkedHashMap<>();
+        Map<Long, Settlement> sides = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT r.id, r.type, r.author_member_id, r.payer_member_id, r.payee_member_id, r.version, r.currency,
+                       EXISTS (SELECT FROM family_entry_link l
+                               WHERE l.record_id = r.id AND l.link_type = 'SETTLEMENT' AND l.detached_at IS NULL
+                                 AND NOT l.system_owned AND l.member_id <> r.author_member_id) AS placed
+                FROM family_record r WHERE r.ledger_id = ? AND r.deleted_at IS NULL ORDER BY r.id""")
+                .param(family).query((row, n) -> {
+                    long id = row.getLong("id");
+                    String author = users.get(row.getLong("author_member_id"));
+                    if (row.getString("type").equals("SETTLEMENT")) {
+                        long recorder = row.getLong("author_member_id");
+                        long other = row.getLong("payer_member_id") == recorder ? row.getLong("payee_member_id")
+                                : row.getLong("payer_member_id");
+                        sides.put(id, new Settlement(id, author, users.get(other), row.getInt("version"),
+                                row.getBoolean("placed"), row.getString("currency")));
+                    } else {
+                        records.put(id, new Live(id, row.getString("type"), author, row.getLong("payer_member_id"),
+                                row.getInt("version"), row.getString("currency")));
+                    }
+                    return id;
+                }).list();
+        live.clear();
+        live.putAll(records);
+        settlements.clear();
+        settlements.putAll(sides);
+    }
+
     private static void assertFingerprint(Map<String, Integer> done, Map<Long, Live> live,
             Map<Long, Settlement> settlements) {
-        assertThat(done).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(Map.entry("create", 70),
-                Map.entry("income", 28), Map.entry("change", 36), Map.entry("payment", 20), Map.entry("delete", 31),
-                Map.entry("split rule", 6), Map.entry("settle", 25), Map.entry("settlement change", 13),
-                Map.entry("settlement delete", 5), Map.entry("locked", 6), Map.entry("in USD", 30),
-                Map.entry("in RUB", 17), Map.entry("from another currency", 36), Map.entry("refund", 17)));
-        assertThat(live).hasSize(67);
+        // Since HIST-4 part f the restore step (its own sequence) changes what the later operations meet: the counts
+        // before it were create 70, income 28, change 36, payment 20, delete 31, split rule 6, settle 25, settlement
+        // change 13, settlement delete 5, locked 6, in USD 30, in RUB 17, from another currency 36, refund 17, with 67
+        // records and 20 settlements left.
+        assertThat(done).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(Map.entry("create", 62),
+                Map.entry("income", 26), Map.entry("change", 41), Map.entry("payment", 23), Map.entry("delete", 26),
+                Map.entry("split rule", 11), Map.entry("settle", 29), Map.entry("settlement change", 12),
+                Map.entry("settlement delete", 8), Map.entry("locked", 2), Map.entry("in USD", 35),
+                Map.entry("in RUB", 10), Map.entry("from another currency", 38), Map.entry("refund", 15),
+                Map.entry("book snapshot", 22), Map.entry("restore", 29), Map.entry("restore refused", 3),
+                Map.entry("undo", 9)));
+        assertThat(live).hasSize(35);
         assertThat(live.values()).extracting(Live::currency).contains("EUR", "USD", "RUB");
         assertThat(live.values()).filteredOn(record -> record.type().equals("INCOME")).isNotEmpty();
-        assertThat(settlements).hasSize(20);
+        assertThat(settlements).hasSize(14);
         assertThat(settlements.values()).extracting(Settlement::currency).contains("EUR", "USD");
     }
 

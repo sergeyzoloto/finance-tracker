@@ -4,7 +4,8 @@ Status: accepted (HIST-0 drafted it on 2026-11-18; the owner's answers, D-1026 t
 D-1039 to D-1042 were added in HIST-1's first commit, which moved it here). D-989 to D-997 were taken before
 HIST-0, D-998 to D-1025 are HIST-0's own, D-1026 to D-1042 the owner's and the PM's. Measurements are in
 [0006-measurements.md](0006-measurements.md). The decisions are listed in
-[requirements.md](../family-budget/requirements.md) (D-989 to D-1042).
+[requirements.md](../family-budget/requirements.md) (D-989 to D-1042). Round e-2 of HIST-4 (2026-12-01, 15.17)
+settled D-1413 and D-1416 and added D-1417 to D-1421.
 
 ## 1. Context
 
@@ -1841,11 +1842,12 @@ Decisions of the build:
   record created by the import therefore has two versions at one revision, both his: CREATE without the reference and
   the stamp's UPDATE with it. A stamp that keeps the reference (EDITED, REPLANNED, RESTAMP) writes none. Records imported
   before the fix keep their history; their drift is versioned as RECONCILE at their next write, as before.
+  Superseded by D-1413's resolution and repaired by D-1417 (15.17).
 - **D-1413 (manager)** Restoring the CREATE version of a record the import created (the one without the reference) is
   D-1323's first case: all five import columns NULL, so the next import of its row makes a second record (NEW). Left as
   D-1323 says in part e; the tests restore the first version that holds the reference. Open for the owner: whether such a
   restore should keep the live import columns, or the import should create the record with its reference so that no
-  such version exists.
+  such version exists. **Resolved (chat Claude, 15.17):** the import creates the record with its reference.
 - **D-1414 (manager)** "From a restored state" (15.7's RESTAMP of the first file) is reached by restoring S a second time
   after the REPLANNED re-import: the re-import of the first file right after the REPLANNED one would be EDITED, as the
   record then holds the edited file.
@@ -1856,7 +1858,8 @@ Decisions of the build:
 - **D-1416 (manager)** The edit of the file moves a row's date only: an amount edit would also move the owner's own side
   (D-337), which the restore moves back with the amount (D-1366) without a new side stamp, so the re-import lists the side
   as changed in the app and leaves the record (D-339), not REPLANNED (checked during the build with a dry run). Whether a restore should stamp the owner's side
-  as it stamps the record (D-1323) is not decided by the ADR; recorded here as open, not changed.
+  as it stamps the record (D-1323) is not decided by the ADR; recorded here as open, not changed. **Resolved
+  (confirmed by Sergey, 15.17):** a restore leaves the member's own side counted as untouched since import.
 
 Notes:
 
@@ -1864,3 +1867,72 @@ Notes:
   member's name only); it belongs to the UI part (D-1333).
 - D-1325's rehearsal timings are taken at the deploy rehearsal, not in parts e or f.
 - `ledger/api/FamilyCurrencyApiTests#theMembersOwnAccountIsTheFirstLineOfTheirSide` was left as it is.
+
+### 15.17 Round e-2 (2026-12-01)
+
+**D-1413 (chat Claude) The import creates a family record with its import reference.** `FamilyRecordService.createForImport`
+and `settleForImport` take an `ImportStamp` (reference, content hash) and write the five V13 columns in the record's own
+INSERT (`imported_version` 0, the importing member, `now()`); the import no longer stamps a record it created. Its
+CREATE version (cause IMPORT, the importer) holds the reference, so restoring it keeps the reference and the next
+import makes no duplicate. Every create path of `ImportService` goes through `ImportFamily.create` (his rows, a place's
+rows he imports, a member's own import, settlements), so all are covered. Statements per created family record, with
+`FamilyImportStatementsApiTests` (an import with N + K extra family rows less one with N, divided by K, in budgets of
+their own): **80 before D-1412** (`d87fe4c`), **84 with D-1412** (`5545792`), **78 now**; the test pins 78 and that every
+record the imports created has exactly one version, CREATE, cause IMPORT, the importer as actor, holding the reference.
+
+**D-1418 (manager) D-1412's versioning in `FamilyImportSync.stamp` is dead code and removed.** After D-1413 `stamp` is
+called only for a record the import found by the reference (EDITED, REPLANNED, RESTAMP), which holds it already, so
+the reference never changes there. `stamp` now renews the hash, importer, time and `imported_version` of a record
+holding the reference (one UPDATE; its old "another record has the reference" query is gone too, the unique index
+guards it) and answers "not found" for any other: it never gives a reference. The tests that stamped records made in
+the app seed the reference as the import's create does.
+
+**D-1416 (confirmed by Sergey) A restore leaves the member's own side counted as untouched since import.** The import
+compares the owner's side by `imported_family_side` (D-181, D-337): the row's side hash as last imported and the app's
+side hash right after it. After a restore that moved the side, the app's hash differs and the row's side equals the
+last imported, which read as "changed in the app" (SIDE_APP_EDITED). Now `FamilyRecordService.restoreRecord` (book and
+version restores) reads the restorer's side row before the write (`FamilyImportSync.beforeRestore`); after the posting,
+if the side was as his import left it and the restore moved it, `afterRestore` sets its app hash to the new side and its
+row hash to `RESTORED_IMPORT_HASH`, which no file row has: a re-import of a row mapping another side is D-337's WRITE
+(the record REPLANNED, the side written), one mapping this side is EQUAL and stamped (RESTAMP). Cases:
+- a side changed by hand before the restore: left as it is (the re-import lists it as changed in the app, D-339), D-1419;
+- a restore that doesn't move the side (a date only): nothing written;
+- "paid later": the side is whatever the payment links hold, compared the same way;
+- the other member's side: not restamped (D-1420): with acceptance on it moves at his Accept, a separate change set,
+  and with it off his side moved by another member's restore is his to see;
+- records not imported, and the place's rows (no side of his): no side row, nothing written;
+- personal ledger entries: already stamped by part 2b;
+- acceptance on: the restorer's own entries are posted by the restore (D-1161), so his side is restamped there.
+One statement more per restored record (the side row's lookup), three more when it has one.
+
+**D-1417 (chat Claude) Records imported before D-1412 are repaired.** The affected versions are identified exactly: a
+family record's second version, op BASELINE, cause RECONCILE, no actor, whose first version is a CREATE by an import
+(cause IMPORT, an actor) without a reference, and whose content is that CREATE's plus the reference and nothing else.
+Only the import's stamp ever produced that: the import created the record (CREATE, IMPORT), stamped the reference
+without a version, and the next write (`HistoryService.write`), a restore (`restored`) or the baseline job at a start
+(`HistoryJobs`) wrote the drift first, as seq 2. A drift with any other difference (an older image's write as well),
+a first version made by hand, merged, claimed or by V19's baseline, a reference changed or removed: not matched. A
+reference cleared since (D-1324) or a deleted record: the drift version is still the import's and is matched. A FORMER
+importer keeps his member id. V26 sets those versions' `actor_kind`, `actor_member`, `cause` (IMPORT) and
+`cause_batch` to the CREATE's, keeping op, revision, time, content and hash, with V19's immutability trigger disabled
+for that UPDATE only. Records not drifted yet (the CREATE their only version, the live row with a reference) need a
+version V26 can't write, since its hash is the application's canonical SHA-256: `HistoryService.importDrift` applies
+the same rule, comparing the canonical contents, when the drift is written (lazily, by a restore or by the baseline
+job), and writes it as the importer's (op BASELINE, cause IMPORT, his member and batch), D-1421. Not repaired: a book
+snapshot or version restore that targets the old CREATE (without the reference) still clears the five columns
+(D-1323's first case); the targets are immutable versions and were left. Tested by
+`ImportStampVersionsV26MigrationTests` (the case twice, six look-alikes untouched, a second run a no-op, the trigger
+back) and `FamilyImportSyncApiTests.theDriftOfAnOldImportStampIsTheImporters`; the runbook has the read-only count
+(per ledger, "Read-only pre-checks for the next deploy (HIST-4 round e-2, D-1417, …)"), tried on a local V25 database
+where it counted what V26 changed.
+
+**D-1421 (manager) No rollback guard for V26.** It changes values in columns the previous image reads as data only
+(actor, cause, batch), within V19's CHECKs; that image writes drift as RECONCILE again, as before. `deploy/rollback.sh`
+is unchanged. `deploy/checks/HIST-4.expected` still names V24 (V25 didn't update it either); the deploy's own check
+file is the batch checklist's work. No table: `numbers.sql` unchanged.
+
+Test-only: `FamilyCurrencyApiTests#theMembersOwnAccountIsTheFirstLineOfTheirSide` covers an expense's payment side
+(two lines, the four-line cross-currency case, moved) with `containsExactly`; `FamilyRestoreImportApiTests` adds the
+amount round trip (book and version restore: REPLANNED, the record, his payment entry and the balances), the side
+changed by hand before the restore, and `KEY_COLLISION` through a book restore (the archived record returning while the
+re-import's record is KEPT_OTHER_MEMBER: refused, preview and write alike, nothing written).

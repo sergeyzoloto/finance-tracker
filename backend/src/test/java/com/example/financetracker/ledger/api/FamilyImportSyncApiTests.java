@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.example.financetracker.Answers;
-import com.example.financetracker.ledger.ConflictException;
+import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerAccess;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.family.FamilyImportSync;
@@ -18,10 +18,12 @@ import com.example.financetracker.ledger.family.ImportSync.Outcome;
 import com.example.financetracker.ledger.history.Cause;
 import com.example.financetracker.ledger.history.HistoryContext;
 import com.example.financetracker.ledger.history.HistoryService;
+import com.example.financetracker.ledger.history.RecordType;
 import com.example.financetracker.ledger.history.RestoreService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -51,13 +53,25 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
 
     /**
      * As the import stamps: in its transaction and its history frame (cause IMPORT, the importer as the actor), with the
-     * family ledger's row locked first (D-1234).
+     * family ledger's row locked first (D-1234). A record made in the app that has no reference yet first gets it as the
+     * import's create gives it (D-1413): the five columns in one write, versioned as the importer's.
      */
     private void stamp(String user, long record, String reference, String hash) {
         try (HistoryContext.Frame frame = HistoryContext.open(Cause.IMPORT, user)) {
             transaction.executeWithoutResult(status -> {
                 history.lockLedger(family);
-                sync.stamp(as(user), record, reference, hash);
+                LedgerScope scope = as(user);
+                int given = jdbc.sql("""
+                        UPDATE family_record
+                        SET external_ref = ?, content_hash = ?, imported_version = version,
+                            imported_by_member_id = ?, imported_at = now()
+                        WHERE id = ? AND ledger_id = ? AND external_ref IS NULL""")
+                        .params(reference, hash, scope.memberId(), record, family).update();
+                if (given == 1) {
+                    history.changed(family, RecordType.FAMILY_RECORD, record);
+                } else {
+                    sync.stamp(scope, record, reference, hash);
+                }
             });
         }
     }
@@ -128,9 +142,12 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
         long two = newRecord("6");
         String hash = ImportSync.contentHash("a");
         stamp(alice, one, "xls:f:1", hash);
-        assertThatThrownBy(() -> stamp(alice, two, "xls:f:1", hash)).isInstanceOf(ConflictException.class)
-                .hasMessageContaining("has the import reference xls:f:1 already");
+        assertThatThrownBy(() -> stamp(alice, two, "xls:f:1", hash)).isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("family_record_external_ref_key");
         stamp(alice, one, "xls:f:1", ImportSync.contentHash("b"));
+        // D-1418: the import's stamp only renews the stamp of a record holding the reference; it never gives one.
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> sync.stamp(as(alice), two, "xls:f:1",
+                hash))).isInstanceOf(NotFoundException.class).hasMessageContaining("not found");
         stamp(alice, two, "xls:f:2", hash);
         Map<String, Known> both = sync.known(as(bob), List.of("xls:f:1", "xls:f:2", "xls:f:3"));
         assertThat(both).containsOnlyKeys("xls:f:1", "xls:f:2");
@@ -150,13 +167,12 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
     }
 
     /**
-     * The import's stamp of a new reference is the importing member's own version of the record (HIST-4 part e,
-     * D-1412): before, the reference reached the row without a version, so the next write versioned it as nobody's
-     * (RECONCILE, no actor), which a restore reads as another member's change (D-1308, D-1386). A stamp that keeps the
-     * reference writes no version.
+     * A record that holds its reference keeps it at every stamp (D-1413, D-1418): the stamp renews the hash, the importer
+     * and the time, never the record's content, so it writes no version and no later write finds a drift to version as
+     * nobody's (RECONCILE, no actor), which a restore would read as another member's change (D-1308, D-1386).
      */
     @Test
-    void stampingANewReferenceIsTheImportersVersion() throws IOException {
+    void aStampOfAKnownRecordWritesNoVersion() throws IOException {
         long record = newRecord("8");
         stamp(alice, record, "xls:f:7", ImportSync.contentHash("a"));
         stamp(alice, record, "xls:f:7", ImportSync.contentHash("b"));
@@ -167,6 +183,49 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
                 FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ?""")
                 .params(family, record).query(String.class).single())
                 .isEqualTo("CREATE EDIT - true, UPDATE IMPORT xls:f:7 true, UPDATE EDIT xls:f:7 true");
+    }
+
+    @Autowired
+    private com.example.financetracker.ledger.family.FamilyRecordService records;
+
+    /**
+     * D-1417: a record an import created before D-1413 (its CREATE version without the reference, which the import then
+     * stamped without a version) that hasn't been written since: its drift, versioned at the next write, is the
+     * importer's (cause IMPORT, his member), not nobody's RECONCILE. A record made by hand whose reference drifts the
+     * same way stays RECONCILE.
+     */
+    @Test
+    void theDriftOfAnOldImportStampIsTheImporters() throws IOException {
+        long imported;
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.IMPORT, alice)) {
+            imported = transaction.execute(status -> records.createForImport(as(alice), access.personal(alice),
+                    new com.example.financetracker.ledger.family.NewFamilyRecord("EXPENSE",
+                            java.time.LocalDate.of(2026, 9, 10), groceries, new java.math.BigDecimal("12.00"), null, kid,
+                            null, false, null, null, null, null, null, false, null, null), null));
+        }
+        long byHand = newRecord("13");
+        for (long record : new long[] {imported, byHand}) {
+            // The stamp of the image before D-1412: the five columns, no version.
+            jdbc.sql("""
+                    UPDATE family_record SET external_ref = ?, content_hash = ?, imported_version = version,
+                        imported_by_member_id = (SELECT id FROM ledger_member WHERE ledger_id = ? AND user_sub = ?),
+                        imported_at = now()
+                    WHERE id = ? AND ledger_id = ?""").params("xls:old:" + record, ImportSync.contentHash("old"),
+                    family, alice, record, family).update();
+            ok(patch(alice, uri + "/records/%d?version=0".formatted(record), "{\"comment\": \"later\"}"));
+        }
+        String versions = """
+                SELECT string_agg(op || ' ' || cause || ' ' || coalesce(content->>'externalRef', '-')
+                                  || ' ' || coalesce(actor_member = (SELECT id FROM ledger_member
+                                                                     WHERE ledger_id = ? AND user_sub = ?), false),
+                                  ', ' ORDER BY seq)
+                FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ?""";
+        assertThat(jdbc.sql(versions).params(family, alice, family, imported).query(String.class).single())
+                .isEqualTo("CREATE IMPORT - true, BASELINE IMPORT xls:old:%d true, UPDATE EDIT xls:old:%d true"
+                        .formatted(imported, imported));
+        assertThat(jdbc.sql(versions).params(family, alice, family, byHand).query(String.class).single())
+                .isEqualTo("CREATE EDIT - true, BASELINE RECONCILE xls:old:%d false, UPDATE EDIT xls:old:%d true"
+                        .formatted(byHand, byHand));
     }
 
     /**

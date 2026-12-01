@@ -182,6 +182,11 @@ public class HistoryService {
         }
         long revision = jdbc.sql("SELECT revision FROM ledger WHERE id = :id").param("id", ledgerId)
                 .query(Long.class).single();
+        ImportDrift imported = latest == null ? null : importDrift(ledgerId, type, id, latest.seq(), live);
+        if (imported != null) {
+            insertImportDrift(ledgerId, type, id, latest.seq() + 1, revision, live, imported);
+            return true;
+        }
         insert(ledgerId, type, id, latest == null ? 1 : latest.seq() + 1, revision, "BASELINE", live,
                 reconcile ? Cause.RECONCILE : Cause.BASELINE, state);
         return true;
@@ -245,8 +250,14 @@ public class HistoryService {
             // before HIST-1, D-1040, or a row that wasn't a record until now, such as a debt account when its member
             // left). That state is written first, one revision before this change.
             Cause cause = latest == null ? Cause.BASELINE : Cause.RECONCILE;
-            latest = insert(ledgerId, type, id, latest == null ? 1 : latest.seq() + 1, revision - 1, "BASELINE",
-                    before.get(), cause, state);
+            ImportDrift imported = latest == null ? null : importDrift(ledgerId, type, id, latest.seq(), before.get());
+            if (imported != null) {
+                insertImportDrift(ledgerId, type, id, latest.seq() + 1, revision - 1, before.get(), imported);
+                latest = new Latest(latest.seq() + 1, Canonical.hash(before.get()), "BASELINE");
+            } else {
+                latest = insert(ledgerId, type, id, latest == null ? 1 : latest.seq() + 1, revision - 1, "BASELINE",
+                        before.get(), cause, state);
+            }
         }
         String op = isDelete ? "DELETE" : latest == null ? "CREATE" : "UPDATE";
         insert(ledgerId, type, id, latest == null ? 1 : latest.seq() + 1, revision, op, content, HistoryContext.cause(),
@@ -315,13 +326,63 @@ public class HistoryService {
         Optional<Map<String, Object>> before = state.versioned.contains(key) ? Optional.empty()
                 : committed(type, ledgerId, id);
         if (before.isPresent() && (latest == null || !Arrays.equals((byte[]) latest[2], Canonical.hash(before.get())))) {
-            replaced = insertRow(ledgerId, type, id, seq, revision - 1, "BASELINE", before.get(),
-                    latest == null ? Cause.BASELINE : Cause.RECONCILE, null, state);
+            ImportDrift imported = latest == null ? null : importDrift(ledgerId, type, id, seq - 1, before.get());
+            replaced = imported != null
+                    ? insertImportDrift(ledgerId, type, id, seq, revision - 1, before.get(), imported)
+                    : insertRow(ledgerId, type, id, seq, revision - 1, "BASELINE", before.get(),
+                            latest == null ? Cause.BASELINE : Cause.RECONCILE, null, state);
             seq++;
         }
         long written = insertRow(ledgerId, type, id, seq, revision, op, content, Cause.RESTORE, restoredFrom, state);
         state.versioned.add(key);
         return new RestoreWrite(replaced, written, seq);
+    }
+
+    /** The import that created a record: its member and batch (D-1417). */
+    private record ImportDrift(long member, Long batch) {
+    }
+
+    /**
+     * D-1417: a drift that is exactly the reference an import stamped on the family record it had just created, before
+     * D-1413 made the create write it: the record's only version is its CREATE by an import (cause IMPORT, an actor),
+     * without a reference, and the drifted content is that version's content with the live reference added, nothing
+     * else. Such a drift is the importer's, as V26 attributes the ones written before it; null for any other drift.
+     */
+    private ImportDrift importDrift(long ledgerId, RecordType type, long id, int latestSeq, Map<String, Object> drifted) {
+        if (type != RecordType.FAMILY_RECORD || latestSeq != 1 || drifted.get("externalRef") == null) {
+            return null;
+        }
+        Object[] first = jdbc.sql("""
+                SELECT content::text AS content, actor_member, cause_batch FROM record_version
+                WHERE ledger_id = :l AND record_type = 'FAMILY_RECORD' AND record_id = :id AND seq = 1
+                  AND op = 'CREATE' AND cause = 'IMPORT' AND actor_member IS NOT NULL
+                  AND content -> 'externalRef' IS NULL""")
+                .param("l", ledgerId).param("id", id)
+                .query((row, n) -> new Object[] {row.getString("content"), row.getLong("actor_member"),
+                        row.getObject("cause_batch", Long.class)})
+                .optional().orElse(null);
+        if (first == null) {
+            return null;
+        }
+        Map<String, Object> created = new java.util.HashMap<>(contentOf((String) first[0]));
+        created.put("externalRef", drifted.get("externalRef"));
+        return Arrays.equals(Canonical.hash(created), Canonical.hash(drifted))
+                ? new ImportDrift((long) first[1], (Long) first[2]) : null;
+    }
+
+    /** The drift of {@link #importDrift} as the importer's version: op BASELINE, cause IMPORT, his member. */
+    private long insertImportDrift(long ledgerId, RecordType type, long id, int seq, long revision,
+            Map<String, Object> content, ImportDrift imported) {
+        String text = Canonical.text(content);
+        return jdbc.sql("""
+                INSERT INTO record_version (ledger_id, record_type, record_id, seq, revision, op, content, content_hash,
+                    content_ver, actor_kind, actor_member, cause, cause_batch)
+                VALUES (:ledgerId, :type, :id, :seq, :revision, 'BASELINE', CAST(:content AS jsonb), :hash, :ver,
+                    'IMPORT', :member, 'IMPORT', :batch) RETURNING id""")
+                .param("ledgerId", ledgerId).param("type", type.name()).param("id", id).param("seq", seq)
+                .param("revision", revision).param("content", text).param("hash", Canonical.sha256(text))
+                .param("ver", CONTENT_VERSION).param("member", imported.member()).param("batch", imported.batch())
+                .query(Long.class).single();
     }
 
     private Latest latest(long ledgerId, RecordType type, long id) {

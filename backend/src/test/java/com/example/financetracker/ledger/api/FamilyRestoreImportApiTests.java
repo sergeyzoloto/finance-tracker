@@ -136,8 +136,8 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
     }
 
     /**
-     * The first version of an imported family record that holds its import reference: the import's create writes the
-     * record and then stamps it, so its CREATE version has no reference and the stamp's own version has it (D-1412).
+     * The first version of an imported family record that holds its import reference: its CREATE version, since the
+     * import's create writes the reference in the record's own INSERT (D-1413; before it, D-1412's stamp version).
      */
     int importedSeq(long record) {
         return jdbc.sql("""
@@ -305,6 +305,124 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
         assertThat(total(same, "updated")).isZero();
     }
 
+    // --- 1b. The round trip with an edit of the amount (D-1416) ---
+
+    static final String FIRST_AMOUNT = "30.01";
+    static final String EDITED_AMOUNT = "40.02";
+
+    /** His file with row 3's amount changed and the row moved by a day: his own side (his payment) moves too. */
+    static byte[] ownersAmountEditedFile() throws IOException {
+        return edited(ownersFile(), ROW, Map.of(1, "06.02.2024", 3, EDITED_AMOUNT));
+    }
+
+    String amount(long record) throws IOException {
+        return new java.math.BigDecimal(ok(get(owner, records() + record)).get("amount").asText()).toPlainString();
+    }
+
+    /** His payment of the record: the postings of his derived entries on his euro account. */
+    List<String> payment(long record) {
+        return derived(ownerMember, record).stream().filter(line -> line.contains(" EURO_ACCOUNT ")).toList();
+    }
+
+    JsonNode balances() throws IOException {
+        catchUp(owner);
+        return ok(get(owner, "/api/family-ledgers/" + family + "/balances")).get("byCurrency");
+    }
+
+    /** His imported side of the record (D-181): its row's hash. */
+    String sideHash(long record) {
+        return jdbc.sql("SELECT side_hash FROM imported_family_side WHERE ledger_id = ? AND record_id = ?")
+                .params(personalLedger(owner), record).query(String.class).single();
+    }
+
+    @Test
+    void theRoundTripWithAnAmountEdit() throws IOException {
+        importedAndClaimed();
+        long r = ownersRecord(ROW);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        List<String> paymentFirst = payment(r);
+        assertThat(paymentFirst).singleElement().asString().endsWith(" -30.0100");
+        Map<String, List<String>> booksFirst = books(r);
+        JsonNode balancesFirst = balances();
+        long snapshot = snapshot();
+
+        JsonNode edit = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(total(edit, "updated")).isEqualTo(1);
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        assertThat(payment(r)).singleElement().asString().endsWith(" -40.0200");
+        Map<String, List<String>> booksEdited = books(r);
+        JsonNode balancesEdited = balances();
+        assertThat(balancesEdited).isNotEqualTo(balancesFirst);
+
+        // The restore moves the amount, his payment with it, and counts his side as untouched since the import.
+        Done done = restore(snapshot);
+        assertThat(items(done.home(family), "RESTORED")).containsExactly(r);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        assertThat(date(r)).isEqualTo(FIRST_DATE);
+        assertThat(payment(r)).isEqualTo(paymentFirst);
+        assertThat(books(r)).isEqualTo(booksFirst);
+        assertThat(balances()).isEqualTo(balancesFirst);
+        assertThat(sideHash(r)).isEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+
+        // The re-import of the edited file: REPLANNED, the record and his payment as the file has them.
+        JsonNode dry = ownersImport(ownersAmountEditedFile(), true);
+        assertThat(sync(dry, "replanned")).containsExactly(ROW);
+        assertThat(sync(dry, "appEdited")).isEmpty();
+        assertThat(total(dry, "updated")).isEqualTo(1);
+        assertThat(total(dry, "conflicts")).isZero();
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        JsonNode again = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(sync(again, "replanned")).containsExactly(ROW);
+        assertThat(sync(again, "appEdited")).isEmpty();
+        assertThat(total(again, "updated")).isEqualTo(1);
+        assertThat(total(again, "created")).isZero();
+        assertThat(total(again, "conflicts")).isZero();
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        assertThat(date(r)).isEqualTo(EDITED_DATE);
+        assertThat(payment(r)).singleElement().asString().endsWith(" -40.0200");
+        assertThat(books(r)).isEqualTo(booksEdited);
+        assertThat(balances()).isEqualTo(balancesEdited);
+        assertThat(sideHash(r)).isNotEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+
+        // Restored again, the first file: RESTAMP, his side found as the row maps it and stamped.
+        restore(snapshot);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        JsonNode first = ownersImport(ownersFile(), false);
+        assertThat(sync(first, "restamped")).containsExactly(ROW);
+        assertThat(sync(first, "appEdited")).isEmpty();
+        assertThat(total(first, "updated")).isZero();
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        assertThat(payment(r)).isEqualTo(paymentFirst);
+        assertThat(books(r)).isEqualTo(booksFirst);
+        assertThat(balances()).isEqualTo(balancesFirst);
+        assertThat(sideHash(r)).isNotEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+        assertThat(total(ownersImport(ownersFile(), true), "updated")).isZero();
+    }
+
+    /** D-1416: his side changed by hand before the restore stays a change in the app: the re-import leaves it. */
+    @Test
+    void aSideChangedByHandBeforeTheRestoreStaysChangedInTheApp() throws IOException {
+        importedAndClaimed();
+        long r = ownersRecord(ROW);
+        long snapshot = snapshot();
+        ownersImport(ownersAmountEditedFile(), false);
+        String sideAfterImport = sideHash(r);
+        catchUp(owner);
+        int version = ok(get(owner, records() + r)).get("version").asInt();
+        ok(patch(owner, records() + r + "?version=" + version, "{\"payeeId\": null}"));
+
+        Done done = restore(snapshot);
+        assertThat(items(done.home(family), "RESTORED")).containsExactly(r);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        assertThat(sideHash(r)).isEqualTo(sideAfterImport);
+
+        JsonNode again = ownersImport(ownersAmountEditedFile(), false);
+        assertThat(sync(again, "appEdited")).containsExactly(ROW);
+        assertThat(sync(again, "replanned")).isEmpty();
+        assertThat(total(again, "updated")).isZero();
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+    }
+
     // --- 2. A row created by an import after the snapshot ---
 
     @Test
@@ -352,6 +470,47 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
         assertThat(FamilyRestoreApplyApiTests.blockers(refused))
                 .isEqualTo(FamilyRestoreApplyApiTests.blockers(preview));
         assertThat(rowAndShares(r1) + rowAndShares(r2)).isEqualTo(before);
+        assertThat(revision(family)).isEqualTo(familyRevision);
+        assertThat(revision(personalLedger(owner))).isEqualTo(personalRevision);
+    }
+
+    /**
+     * KEY_COLLISION through a book restore: the record an import made after S0 and archived by the restore of S0 would
+     * come back with the restore of S1, but the re-import's record holds its key and the other member changed it, so it
+     * is KEPT_OTHER_MEMBER and stays: the restore is refused, preview and write alike, and nothing is written.
+     */
+    @Test
+    void aBookRestoreThatWouldReturnAnArchivedImportedRecordMeetsKeyCollision() throws IOException {
+        withThePlace(withoutRows(ownersFile(), Set.of(ROW)), his(), false);
+        claim();
+        ok(post(owner, "/api/family-ledgers/" + family + "/members/" + partnerMember() + "/owner", null));
+        long before = snapshot();
+        ownersImport(ownersFile(), false);
+        long r1 = ownersRecord(ROW);
+        long withIt = snapshot();
+        assertThat(items(restore(before).home(family), "ARCHIVED")).containsExactly(r1);
+        ownersImport(ownersFile(), false);
+        long r2 = ownersRecord(ROW);
+        assertThat(r2).isNotEqualTo(r1);
+        catchUp(partner);
+        int version = ok(get(partner, records() + r2)).get("version").asInt();
+        ok(patch(partner, records() + r2 + "?version=" + version, "{\"comment\": \"Sam's note\"}"));
+        catchUp(owner);
+
+        JsonNode preview = ok(post(owner, "/api/snapshots/" + withIt + "/restore-preview", "{}"));
+        JsonNode home = new Done(preview, null).home(family);
+        assertThat(items(home, "RETURNED")).contains(r1);
+        assertThat(home.get("keptOtherMember").findValuesAsText("recordId")).contains(String.valueOf(r2));
+        assertThat(FamilyRestoreApplyApiTests.blockers(preview)).containsExactly("KEY_COLLISION: family record " + r1
+                + " has the same unique key as family record " + r2);
+        String rows = rowAndShares(r1) + rowAndShares(r2);
+        long familyRevision = revision(family);
+        long personalRevision = revision(personalLedger(owner));
+        JsonNode refused = body(post(owner, "/api/snapshots/" + withIt + "/restore",
+                FamilyRestoreApplyApiTests.at(preview)), HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(FamilyRestoreApplyApiTests.blockers(refused))
+                .isEqualTo(FamilyRestoreApplyApiTests.blockers(preview));
+        assertThat(rowAndShares(r1) + rowAndShares(r2)).isEqualTo(rows);
         assertThat(revision(family)).isEqualTo(familyRevision);
         assertThat(revision(personalLedger(owner))).isEqualTo(personalRevision);
     }
@@ -533,6 +692,40 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
         assertThat(entryDate(entry)).isEqualTo("2024-03-10");
     }
 
+    /** D-1416 for a version restore: the amount moves back with his payment, and the re-import is REPLANNED. */
+    @Test
+    void aVersionRestoreAfterAnAmountEdit() throws IOException {
+        withThePlace(ownersFile(), his(), false);
+        long r = ownersRecord(ROW);
+        int firstSeq = importedSeq(r);
+        List<String> paymentFirst = payment(r);
+        JsonNode balancesFirst = balances();
+        withThePlace(ownersAmountEditedFile(), his(), false);
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        List<String> booksEdited = derived(ownerMember, r);
+        JsonNode balancesEdited = balances();
+
+        familyVersionRestore(r, firstSeq);
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        assertThat(payment(r)).isEqualTo(paymentFirst);
+        assertThat(balances()).isEqualTo(balancesFirst);
+        assertThat(sideHash(r)).isEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+
+        JsonNode again = withThePlace(ownersAmountEditedFile(), his(), false);
+        assertThat(sync(again, "replanned")).containsExactly(ROW);
+        assertThat(sync(again, "appEdited")).isEmpty();
+        assertThat(amount(r)).isEqualTo(EDITED_AMOUNT);
+        assertThat(derived(ownerMember, r)).isEqualTo(booksEdited);
+        assertThat(balances()).isEqualTo(balancesEdited);
+
+        familyVersionRestore(r, firstSeq);
+        JsonNode first = withThePlace(ownersFile(), his(), false);
+        assertThat(sync(first, "restamped")).containsExactly(ROW);
+        assertThat(sync(first, "appEdited")).isEmpty();
+        assertThat(amount(r)).isEqualTo(FIRST_AMOUNT);
+        assertThat(payment(r)).isEqualTo(paymentFirst);
+    }
+
     @Test
     void aVersionRestoreOfAnImportedFamilyRecord() throws IOException {
         withThePlace(ownersFile(), his(), false);
@@ -542,8 +735,9 @@ class FamilyRestoreImportApiTests extends MemberImportApiTest {
         List<String> booksFirst = derived(ownerMember, r);
         withThePlace(ownersEditedFile(), his(), false);
         String editedHash = (String) columns(r).get("content_hash");
-        // Every version is his (D-1386): the import's stamp versions the reference itself, so no RECONCILE without an
-        // actor follows (D-1412; before, this restore was refused with FAMILY_CHANGED_BY_OTHER).
+        // Every version is his (D-1386): the import's create holds the reference (D-1413), so no RECONCILE without an
+        // actor follows (before D-1412, this restore was refused with FAMILY_CHANGED_BY_OTHER); its first is CREATE.
+        assertThat(firstSeq).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' "
                 + "AND record_id = ? AND actor_member IS DISTINCT FROM ?").params(family, r, ownerMember)
                 .query(Long.class).single()).isZero();

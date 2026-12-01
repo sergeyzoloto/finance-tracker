@@ -213,7 +213,8 @@ class FamilyCurrencyApiTests extends FamilyApiTest {
      * The restore planner's money check (D-1384, D-1395) takes a member's account and amount from the first line, by
      * {@code line_no}, on an account of their own in their side's entry. The posting writer puts that account on line 0,
      * ahead of FX_EXCHANGE and the debt account, and no other line is on one: for both sides of a settlement, in the
-     * record's currency and in another, and again after the side moves to another account.
+     * record's currency and in another, and again after the side moves to another account; and for an expense's payment
+     * side, in the record's currency, in another (four lines) and moved to another account.
      */
     @Test
     void theMembersOwnAccountIsTheFirstLineOfTheirSide() throws IOException {
@@ -233,7 +234,25 @@ class FamilyCurrencyApiTests extends FamilyApiTest {
         long cash = accountId(bob, "CASH");
         ok(patch(bob, path + "?version=0", """
                 {"paymentAccountId": %d}""".formatted(cash)));
-        assertThat(ownSideLines(id)).contains("SETTLEMENT 0:%d:50.00:EUR 1:debt:-50.00:EUR".formatted(cash));
+        assertThat(ownSideLines(id)).containsExactly(
+                "SETTLEMENT 0:%d:-56.00:USD 1:system:56.00:USD 2:system:-50.00:EUR 3:debt:50.00:EUR"
+                        .formatted(usdCard),
+                "SETTLEMENT 0:%d:50.00:EUR 1:debt:-50.00:EUR".formatted(cash));
+
+        // An expense's payment side: in the record's currency (two lines), in another (four), and moved.
+        JsonNode same = created(post(alice, uri + "/records", expense("2026-09-11", groceries, "30.00", mum,
+                "\"paymentAccountId\": %d,".formatted(accountId(alice, "CASH")))));
+        assertThat(ownSideLines(same.get("id").asLong())).containsExactly(
+                "PAYMENT 0:%d:-30.00:EUR 1:debt:30.00:EUR".formatted(accountId(alice, "CASH")));
+        JsonNode crossed = created(post(alice, uri + "/records", expense("2026-09-12", groceries, "40.00", mum,
+                "\"paymentAccountId\": %d, \"accountAmount\": \"45.00\",".formatted(usdCard))));
+        long crossedId = crossed.get("id").asLong();
+        assertThat(ownSideLines(crossedId)).containsExactly(
+                "PAYMENT 0:%d:-45.00:USD 1:system:45.00:USD 2:system:-40.00:EUR 3:debt:40.00:EUR".formatted(usdCard));
+        ok(patch(alice, uri + "/records/" + crossedId + "?version=0", """
+                {"paymentAccountId": %d}""".formatted(accountId(alice, "CASH"))));
+        assertThat(ownSideLines(crossedId)).containsExactly(
+                "PAYMENT 0:%d:-40.00:EUR 1:debt:40.00:EUR".formatted(accountId(alice, "CASH")));
     }
 
     /**

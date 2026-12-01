@@ -3,6 +3,36 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 round e-2: imported family records after a restore
+
+Committed as `HIST-4 round e-2: imported family records after a restore`, the commit that adds this entry.
+
+**Changes**
+- D-1413 (chat Claude): the import creates a family record with its import reference and the other import columns in the record's own `INSERT`, so it has one version, `CREATE`, which holds the reference; restoring it keeps the reference. `FamilyImportSync.stamp` now only renews the stamp of a record that holds the reference (D-1418, manager).
+- Statements per family record an import creates: 80 before D-1412, 84 at `5545792`, 78 now, pinned by `FamilyImportStatementsApiTests`.
+- D-1416 (confirmed by Sergey): a restore that moves the restoring member's own side, untouched since import, marks it as restored, so a re-import of a changed file plans `REPLANNED`. A side changed by hand before the restore stays listed as changed in the app (D-1419), and another member's side is not marked (D-1420).
+- D-1417 (chat Claude): new migration `V26__import_stamp_versions_to_the_importer.sql` attributes to the importing member the `RECONCILE` versions that hold only the reference an import stamped on the record it had just created. Records not drifted yet get the same attribution when the application writes that version, in `HistoryService.importDrift`. No rollback guard (D-1421, manager).
+- `deploy/RUNBOOK.md`: a read-only pre-check for the next deploy counting, per ledger, the versions V26 attributes and the records not drifted yet.
+- Tests: new `ImportStampVersionsV26MigrationTests` and `FamilyImportStatementsApiTests`; the import round trips now edit amounts too; a `KEY_COLLISION` case through a snapshot restore; the line-order test covers an expense's payment side with exact assertions; extended `FamilyImportSyncApiTests` and `LedgerBackfillMigrationTests`.
+- ADR 0006 section 15.17; `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`.
+
+**Verified**
+- Developer's targeted run (`cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1 -Dtest=...`, the import, restore, migration and architecture classes): exit 0, `Tests run: 362, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Full tier `cd backend && ./mvnw -B clean verify`: exit 0, 692 s, `Tests run: 1095, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- The runbook query was run on a throwaway local PostgreSQL migrated V1 to V25 as `finance_checks`: it counted the three seeded versions, and V26 then changed exactly those. Nothing was run on a server.
+- Strict review, one round: APPROVED, no blocker, seven minor points (below).
+- No deploy script changed, so no deploy tests. No frontend change and no e2e run.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- Records imported before D-1413 keep a first version without the reference: restoring to it clears the import columns, and the next import creates a duplicate.
+- After a rollback below V26 and a new upgrade, a version the previous image wrote for a record not drifted yet stays unattributed; V26 does not run again. Not yet noted in the ADR or the runbook.
+- A record whose content format changed between its two versions would not be matched (it errs towards too few); not documented.
+- No direct test of `importDrift` through the baseline job or a restore, nor of a "paid later" side under D-1416.
+- The runbook query's "not drifted yet" count was only seen at 0.
+- `afterRestore` does not check its update's row count.
+- Part f of section 15.
+
 ## 2026-12-01 · HIST-4 part e: the family import round trip after a restore
 
 Committed as `HIST-4 part e: the family import round trip after a restore`, the commit that adds this entry.

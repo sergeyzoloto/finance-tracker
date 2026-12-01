@@ -1389,8 +1389,13 @@ public class ImportService {
             Map<String, Long> created = new HashMap<>();
             try {
                 savepoint.executeWithoutResult(status -> {
-                    long id = known == null ? create(item, created) : update(item, known, created);
-                    familySync.stamp(family.scope(), id, item.ref(), item.hash());
+                    long id;
+                    if (known == null) {
+                        id = create(item, created); // stamped by its own INSERT (D-1413)
+                    } else {
+                        id = update(item, known, created);
+                        familySync.stamp(family.scope(), id, item.ref(), item.hash());
+                    }
                     if (own != null) {
                         saveSide(personal, sideRef(item), id, rowSideHash, appHash(personal, family.scope(), id));
                     }
@@ -1585,6 +1590,8 @@ public class ImportService {
 
         private long create(FamilyItem item, Map<String, Long> created) {
             LedgerScope scope = family.scope();
+            // D-1413: the reference and hash in the record's own INSERT, so that its CREATE version holds them.
+            FamilyRecordService.ImportStamp stamp = new FamilyRecordService.ImportStamp(item.ref(), item.hash());
             long owner = family.target().ownerMemberId();
             long seat = family.target().seatMemberId();
             return switch (item) {
@@ -1593,12 +1600,12 @@ public class ImportService {
                         spec.ownerPays() ? accountId(spec.accountCode()) : null, false, split(spec), spec.note(),
                         spec.currency(), spec.accountAmount(), spec.ownerPays() ? spec.accountCurrency() : null,
                         spec.refund(), counterparty(spec.counterparty(), Counterparty.Kind.PERSON, created),
-                        counterparty(spec.payee(), Counterparty.Kind.MERCHANT, created)));
+                        counterparty(spec.payee(), Counterparty.Kind.MERCHANT, created)), stamp);
                 case SettlementSpec spec -> records.settleForImport(scope, personal, new NewSettlement(spec.date(),
                         spec.amount(), spec.ownerPays() ? owner : seat, spec.ownerPays() ? seat : owner, null,
                         accountId(spec.accountCode()), false, spec.currency(), spec.accountAmount(),
                         spec.accountCurrency(), counterparty(spec.counterparty(), Counterparty.Kind.PERSON, created),
-                        spec.throughExchange()));
+                        spec.throughExchange()), stamp);
             };
         }
 
@@ -2632,27 +2639,7 @@ public class ImportService {
      * currency, amount and counterparty, and the entry's payee and note. A change in the app changes it.
      */
     private String appHash(LedgerScope personal, LedgerScope family, long recordId) {
-        List<String> fields = new ArrayList<>();
-        jdbc.sql("""
-                SELECT e.payee_id, e.memo, p.account_id, p.currency, p.amount, p.counterparty_id
-                FROM family_entry_link l
-                JOIN journal_entry e ON e.id = l.entry_id
-                JOIN posting p ON p.entry_id = e.id
-                WHERE l.family_ledger_id = :familyId AND l.record_id = :recordId AND l.member_id = :memberId
-                  AND l.link_type IN ('PAYMENT', 'SETTLEMENT') AND l.detached_at IS NULL
-                  AND e.ledger_id = :ledgerId
-                ORDER BY e.id, p.line_no""")
-                .param("familyId", family.ledgerId()).param("recordId", recordId)
-                .param("memberId", family.memberId()).param("ledgerId", personal.ledgerId())
-                .query(row -> {
-                    fields.add(String.valueOf(row.getObject("payee_id")));
-                    fields.add(row.getString("memo"));
-                    fields.add(String.valueOf(row.getLong("account_id")));
-                    fields.add(row.getString("currency"));
-                    fields.add(TransactionRow.plain(row.getBigDecimal("amount")));
-                    fields.add(String.valueOf(row.getObject("counterparty_id")));
-                });
-        return ImportSync.contentHash(fields.toArray(String[]::new));
+        return familySync.sideAppHash(family, personal.ledgerId(), recordId);
     }
 
     /**

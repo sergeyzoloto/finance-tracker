@@ -1945,6 +1945,28 @@ NOT LIKE 'FAMILY\_%'`):
 
 A chunk that fails (a user's change raced it) is logged and left for the next start; the lazy baseline covers the gap.
 
+## Read-only pre-checks for the next deploy (HIST-4 round e-2, D-1417, 2026-12-01)
+
+The next deploy's checklist runs this in its server pre-flight too, read only, on the schema production has before V26,
+and sends the output to the PM. It counts what D-1417 repairs, per ledger (the ledger's id and type only, no name):
+the versions V26 attributes to the importing member (a family record's second version, op BASELINE, cause RECONCILE,
+no actor, whose content is its first version's, a CREATE by an import without a reference, plus the reference and
+nothing else; one per record), and the records not drifted yet (a family record that holds a reference while its only
+version is such a CREATE), whose drift the new image versions as the importer's at their next write or the baseline
+job at its first start (`HistoryService.importDrift`, which also compares the contents, so the second number is an
+upper bound). The first line is the totals, also when they are 0; then one line per ledger that has any. Tried on a
+throwaway local `postgres:17-alpine` migrated by the repository's migrations (V1 to V25), as `finance_checks` with
+`default_transaction_read_only = on`, seeded with three such versions in two ledgers and six look-alikes (a record made
+by hand, a drift with a date change too, a V19 baseline first, a reference changed, a drift after a later version): it
+printed `versions V26 attributes to the importer 3, records not drifted yet 0`, `ledger 101 SHARED: versions V26
+attributes 2, records not drifted yet 0` and `ledger 102 SHARED: versions V26 attributes 1, records not drifted yet 0`,
+and V26 applied there answered `UPDATE 3`, the same three versions and nothing else.
+
+```bash
+# On the server (read only)
+cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "WITH v26 AS (SELECT v.ledger_id FROM app.record_version v JOIN app.record_version c ON c.ledger_id = v.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = v.record_id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND c.content -> 'externalRef' IS NULL WHERE v.record_type = 'FAMILY_RECORD' AND v.seq = 2 AND v.op = 'BASELINE' AND v.cause = 'RECONCILE' AND v.actor_member IS NULL AND jsonb_typeof(v.content -> 'externalRef') = 'string' AND v.content - 'externalRef' = c.content), later AS (SELECT r.ledger_id FROM app.family_record r JOIN app.record_version c ON c.ledger_id = r.ledger_id AND c.record_type = 'FAMILY_RECORD' AND c.record_id = r.id AND c.seq = 1 AND c.op = 'CREATE' AND c.cause = 'IMPORT' AND c.actor_member IS NOT NULL AND c.content -> 'externalRef' IS NULL WHERE r.external_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM app.record_version x WHERE x.ledger_id = r.ledger_id AND x.record_type = 'FAMILY_RECORD' AND x.record_id = r.id AND x.seq > 1)) SELECT line FROM (SELECT 0 AS n, 0 AS l, 'versions V26 attributes to the importer ' || (SELECT count(*) FROM v26) || ', records not drifted yet ' || (SELECT count(*) FROM later) AS line UNION ALL SELECT 1, g.ledger_id, 'ledger ' || g.ledger_id || ' ' || l.type || ': versions V26 attributes ' || count(*) FILTER (WHERE g.k = 'v') || ', records not drifted yet ' || count(*) FILTER (WHERE g.k = 'r') FROM (SELECT ledger_id, 'v' AS k FROM v26 UNION ALL SELECT ledger_id, 'r' FROM later) AS g JOIN app.ledger l ON l.id = g.ledger_id GROUP BY g.ledger_id, l.type) AS lines ORDER BY n, l" </dev/null
+```
+
 ## HIST-1's deploy checklist with the suite
 
 **What this is, in one paragraph.** One stage, HIST-1 (record versions and the activity log, ADR 0006, D-989 to D-1061), two commits: `f8349ac7a4858d1e57f938738a5b7593a7e24276` (documents only: the records of OPS-6b, PERF-1 and WEB-1, ADR 0006 accepted) and `<M>`, the stage (**one migration, V19**; both images new; nothing visible but the privacy policy's new section). The migration is additive and written so that the previous image runs on it and writes normally (D-1040): the checklist ends with a drill that shows `rollback.sh` going to `d44df66` is not refused, and the proof that the previous image works on V19 was made on the laptop (the report). The api, when it starts on V19, runs the baseline job in the background (D-1020) and everyone signs in again (the api is recreated).

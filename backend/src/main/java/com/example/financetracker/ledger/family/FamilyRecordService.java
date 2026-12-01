@@ -127,10 +127,12 @@ public class FamilyRecordService {
     private final RecordHistory recordHistory;
     private final Notifications notifications;
     private final FamilyAcceptance acceptance;
+    private final FamilyImportSync importSync;
 
     FamilyRecordService(JdbcClient jdbc, FamilyPostingService posting, ObjectMapper json, FamilyTotals totals,
             HistoryService history, RecordHistory recordHistory, Notifications notifications,
-            FamilyAcceptance acceptance) {
+            FamilyAcceptance acceptance, FamilyImportSync importSync) {
+        this.importSync = importSync;
         this.notifications = notifications;
         this.acceptance = acceptance;
         this.history = history;
@@ -163,11 +165,33 @@ public class FamilyRecordService {
      * the record's id: no view is built.
      */
     @Transactional
-    public long createForImport(LedgerScope family, LedgerScope personal, NewFamilyRecord request) {
-        return createRecord(family, personal, request);
+    public long createForImport(LedgerScope family, LedgerScope personal, NewFamilyRecord request, ImportStamp stamp) {
+        return createRecord(family, personal, request, stamp);
     }
 
+    /**
+     * What the import writes into a record it creates (D-1413): the row's reference and content hash, in the record's
+     * own INSERT with the importing member, the time and the version, so that its CREATE version holds the reference.
+     */
+    public record ImportStamp(String reference, String contentHash) {
+    }
+
+    /**
+     * V13's five import columns, all set (an import's create) or all NULL (any other), as its CHECK wants; a new record's
+     * version is 0, which nothing changes before the transaction ends unless a later write versions it.
+     */
+    private static final String IMPORT_COLUMNS =
+            "external_ref, content_hash, imported_version, imported_by_member_id, imported_at";
+    private static final String IMPORT_VALUES = """
+            CAST(:ref AS text), CAST(:importHash AS text), CASE WHEN CAST(:ref AS text) IS NOT NULL THEN 0 END,
+            CASE WHEN CAST(:ref AS text) IS NOT NULL THEN CAST(:memberId AS bigint) END,
+            CASE WHEN CAST(:ref AS text) IS NOT NULL THEN now() END""";
+
     private long createRecord(LedgerScope family, LedgerScope personal, NewFamilyRecord request) {
+        return createRecord(family, personal, request, null);
+    }
+
+    private long createRecord(LedgerScope family, LedgerScope personal, NewFamilyRecord request, ImportStamp stamp) {
         requireOwnPersonal(family, personal);
         Ledger ledger = lockLedger(family);
         acceptance.requireCaughtUp(family);
@@ -209,10 +233,16 @@ public class FamilyRecordService {
         long recordId = jdbc.sql("""
                 INSERT INTO family_record (ledger_id, type, record_date, category_id, payer_member_id,
                     original_amount, original_currency, base_amount, currency, base_rate, base_rate_source,
-                    base_rate_date, split_method, comment, author_member_id, updated_by_member_id)
+                    base_rate_date, split_method, comment, author_member_id, updated_by_member_id,
+                    """ + IMPORT_COLUMNS + """
+                )
                 VALUES (:ledgerId, :type, :date, :categoryId, :payerId, :original, :originalCurrency, :amount,
-                        :currency, :rate, :source, :rateDate, :method, :comment, :memberId, :memberId)
+                        :currency, :rate, :source, :rateDate, :method, :comment, :memberId, :memberId,
+                        """ + IMPORT_VALUES + """
+                )
                 RETURNING id""")
+                .param("ref", stamp == null ? null : stamp.reference())
+                .param("importHash", stamp == null ? null : stamp.contentHash())
                 .param("ledgerId", family.ledgerId()).param("type", type).param("date", request.date())
                 .param("categoryId", request.categoryId()).param("payerId", request.payerMemberId())
                 .param("original", signed(side.amount(), refund)).param("originalCurrency", side.currency())
@@ -538,6 +568,8 @@ public class FamilyRecordService {
             insertShare(family, recordId, share, refund);
         }
         String ref = (String) c.get("externalRef");
+        // D-1416: the restorer's imported side, read before the write moves it.
+        FamilyImportSync.RestoredSide restorersSide = importSync.beforeRestore(family, recordId);
         // One statement: the import columns read their values before it (content_hash says whether the row holds them).
         jdbc.sql("""
                 UPDATE family_record
@@ -573,6 +605,7 @@ public class FamilyRecordService {
                 "RESTORE", live, change.targetVersionId());
         stampRevision(family, recordId);
         posting.post(family, recordId, new FamilyPostingService.Restored(change.later()));
+        importSync.afterRestore(family, recordId, restorersSide);
         return write;
     }
 
@@ -855,11 +888,15 @@ public class FamilyRecordService {
 
     /** As {@link #settle}, for the Excel import (D3b): no view is built. */
     @Transactional
-    public long settleForImport(LedgerScope family, LedgerScope personal, NewSettlement request) {
-        return settleRecord(family, personal, request);
+    public long settleForImport(LedgerScope family, LedgerScope personal, NewSettlement request, ImportStamp stamp) {
+        return settleRecord(family, personal, request, stamp);
     }
 
     private long settleRecord(LedgerScope family, LedgerScope personal, NewSettlement request) {
+        return settleRecord(family, personal, request, null);
+    }
+
+    private long settleRecord(LedgerScope family, LedgerScope personal, NewSettlement request, ImportStamp stamp) {
         requireOwnPersonal(family, personal);
         Ledger ledger = lockLedger(family);
         acceptance.requireCaughtUp(family);
@@ -932,10 +969,16 @@ public class FamilyRecordService {
         long recordId = jdbc.sql("""
                 INSERT INTO family_record (ledger_id, type, record_date, payer_member_id, payee_member_id,
                     original_amount, original_currency, base_amount, currency, base_rate, base_rate_source,
-                    base_rate_date, comment, author_member_id, updated_by_member_id)
+                    base_rate_date, comment, author_member_id, updated_by_member_id,
+                    """ + IMPORT_COLUMNS + """
+                )
                 VALUES (:ledgerId, 'SETTLEMENT', :date, :payerId, :payeeId, :original, :originalCurrency, :amount,
-                        :currency, :rate, :source, :rateDate, :comment, :memberId, :memberId)
+                        :currency, :rate, :source, :rateDate, :comment, :memberId, :memberId,
+                        """ + IMPORT_VALUES + """
+                )
                 RETURNING id""")
+                .param("ref", stamp == null ? null : stamp.reference())
+                .param("importHash", stamp == null ? null : stamp.contentHash())
                 .param("ledgerId", family.ledgerId()).param("date", request.date())
                 .param("payerId", request.payerMemberId()).param("payeeId", request.payeeMemberId())
                 .param("original", side.amount()).param("originalCurrency", side.currency())

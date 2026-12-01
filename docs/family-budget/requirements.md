@@ -1703,11 +1703,16 @@ Added in OPS-3 (2026-10-26; decided by the PM, as OPS-3's task states them)
 - D-1409 (chat Claude, HIST-4 part f) Version restores (d-1, d-2) are random operations.
 - D-1410 (chat Claude, HIST-4 part f) Derived entries are checked with the existing `FamilyInvariants` plus explicit "paid later" checks (settles D-1326 item 3).
 - D-1411 (chat Claude, HIST-4 part f) Random imports use small generated files; runs and steps are sized like the existing random tests.
-- D-1412 (manager, HIST-4 part e) The import's stamp of a new reference writes the record's version (cause IMPORT, the importer); before, the next write versioned it as RECONCILE without an actor, which a restore read as another member's change. A stamp that keeps the reference writes none.
-- D-1413 (manager, HIST-4 part e) Restoring the CREATE version (no reference) of a record the import created clears the five import columns (D-1323), so the next import makes a new record; left as is, open for the owner.
+- D-1412 (manager, HIST-4 part e) The import's stamp of a new reference writes the record's version (cause IMPORT, the importer); before, the next write versioned it as RECONCILE without an actor, which a restore read as another member's change. A stamp that keeps the reference writes none. Superseded by D-1413's resolution (ADR 0006, 15.17).
+- D-1413 (manager, HIST-4 part e) Restoring the CREATE version (no reference) of a record the import created clears the five import columns (D-1323), so the next import makes a new record; left as is, open for the owner. Resolved (chat Claude, round e-2): the import creates the record with its reference in its INSERT, so its CREATE version holds it (ADR 0006, 15.17).
 - D-1414 (manager, HIST-4 part e) The RESTAMP of the first file is tested from a second restore of the snapshot after the REPLANNED re-import.
 - D-1415 (manager, HIST-4 part e) The other member's edit is a comment change by the partner made an owner; the import outcomes are compared as a whole before and after the restore.
-- D-1416 (manager, HIST-4 part e) The round trip's file edit moves a date only; with an amount edit the restore moves the owner's own side without a side stamp, so the re-import lists the side as changed in the app and leaves the record (not REPLANNED). Open for the owner.
+- D-1416 (manager, HIST-4 part e) The round trip's file edit moves a date only; with an amount edit the restore moves the owner's own side without a side stamp, so the re-import lists the side as changed in the app and leaves the record (not REPLANNED). Open for the owner. Resolved (confirmed by Sergey, round e-2): a restore leaves the member's own side counted as untouched since import (ADR 0006, 15.17).
+- D-1417 (chat Claude, HIST-4 round e-2) Records imported before D-1412: V26 attributes the exactly identified drift versions (the import's reference stamp alone, after an import's CREATE) to the importer; records not drifted yet get the same attribution when their drift is written (ADR 0006, 15.17).
+- D-1418 (manager, HIST-4 round e-2) D-1412's versioning in `FamilyImportSync.stamp` is dead after D-1413 and removed; `stamp` only renews the stamp of a record that holds the reference.
+- D-1419 (manager, HIST-4 round e-2) A side changed by hand before a restore is not restamped: it stays a change in the app.
+- D-1420 (manager, HIST-4 round e-2) Only the restorer's own side is restamped; the other member's is not.
+- D-1421 (manager, HIST-4 round e-2) No rollback guard for V26; drift of a not-yet-drifted imported record is attributed by `HistoryService.importDrift`.
 
 ## Planned stages
 - F1: analysis and ADR 0003 (done).

@@ -15,6 +15,10 @@ import com.example.financetracker.ledger.family.FamilyImportSync;
 import com.example.financetracker.ledger.family.ImportSync;
 import com.example.financetracker.ledger.family.ImportSync.Known;
 import com.example.financetracker.ledger.family.ImportSync.Outcome;
+import com.example.financetracker.ledger.history.Cause;
+import com.example.financetracker.ledger.history.HistoryContext;
+import com.example.financetracker.ledger.history.HistoryService;
+import com.example.financetracker.ledger.history.RestoreService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,8 +46,20 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
         return access.member(user, family);
     }
 
+    @Autowired
+    private HistoryService history;
+
+    /**
+     * As the import stamps: in its transaction and its history frame (cause IMPORT, the importer as the actor), with the
+     * family ledger's row locked first (D-1234).
+     */
     private void stamp(String user, long record, String reference, String hash) {
-        transaction.executeWithoutResult(status -> sync.stamp(as(user), record, reference, hash));
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.IMPORT, user)) {
+            transaction.executeWithoutResult(status -> {
+                history.lockLedger(family);
+                sync.stamp(as(user), record, reference, hash);
+            });
+        }
     }
 
     private Known known(String user, String reference) {
@@ -131,5 +147,63 @@ class FamilyImportSyncApiTests extends FamilyApiTest {
         assertThat(ok(get(alice, uri + "/records/" + one)).has("importedBy")).isTrue();
         long plain = newRecord("7");
         assertThat(ok(get(alice, uri + "/records/" + plain)).has("importedBy")).isFalse();
+    }
+
+    /**
+     * The import's stamp of a new reference is the importing member's own version of the record (HIST-4 part e,
+     * D-1412): before, the reference reached the row without a version, so the next write versioned it as nobody's
+     * (RECONCILE, no actor), which a restore reads as another member's change (D-1308, D-1386). A stamp that keeps the
+     * reference writes no version.
+     */
+    @Test
+    void stampingANewReferenceIsTheImportersVersion() throws IOException {
+        long record = newRecord("8");
+        stamp(alice, record, "xls:f:7", ImportSync.contentHash("a"));
+        stamp(alice, record, "xls:f:7", ImportSync.contentHash("b"));
+        ok(patch(alice, uri + "/records/%d?version=0".formatted(record), "{\"comment\": \"later\"}"));
+        assertThat(jdbc.sql("""
+                SELECT string_agg(op || ' ' || cause || ' ' || coalesce(content->>'externalRef', '-')
+                                  || ' ' || (actor_member IS NOT NULL), ', ' ORDER BY seq)
+                FROM record_version WHERE ledger_id = ? AND record_type = 'FAMILY_RECORD' AND record_id = ?""")
+                .params(family, record).query(String.class).single())
+                .isEqualTo("CREATE EDIT - true, UPDATE IMPORT xls:f:7 true, UPDATE EDIT xls:f:7 true");
+    }
+
+    /**
+     * The restore marker as the family sync sees it (D-1323, D-1324): a stamped record created after a book snapshot is
+     * archived by its restore (no record has the reference: NEW); the undo brings it back with the marker hash and
+     * {@code imported_version} = its version, so a row the record holds is RESTAMP and a differing one EDITED.
+     */
+    @Test
+    void theRestoreMarkerAsTheSyncSeesIt() throws IOException {
+        long snapshot = body(post(alice, "/api/snapshots", "{\"name\": \"Book\"}"), HttpStatus.CREATED).get("id")
+                .asLong();
+        long record = newRecord("9");
+        String hash = ImportSync.contentHash("nine");
+        stamp(alice, record, "xls:f:9", hash);
+        assertThat(known(bob, "xls:f:9").contentHash()).isEqualTo(hash);
+
+        JsonNode archive = restoreAsAlice(snapshot);
+        assertThat(known(alice, "xls:f:9")).isNull();
+        assertThat(ImportSync.recognise(known(alice, "xls:f:9"), hash, false)).isEqualTo(Outcome.NEW);
+
+        restoreAsAlice(archive.get("beforeSnapshotId").asLong());
+        Known back = known(bob, "xls:f:9");
+        assertThat(back.recordId()).isEqualTo(record);
+        assertThat(back.deleted()).isFalse();
+        assertThat(back.contentHash()).isEqualTo(RestoreService.RESTORED_IMPORT_HASH);
+        assertThat(back.importedVersion()).isEqualTo(back.version());
+        assertThat(ImportSync.recognise(back, hash, true)).isEqualTo(Outcome.RESTAMP);
+        assertThat(ImportSync.recognise(back, hash, false)).isEqualTo(Outcome.EDITED);
+        assertThat(ImportSync.recognise(back, RestoreService.RESTORED_IMPORT_HASH, false))
+                .isEqualTo(Outcome.REPLANNED);
+        assertThat(ok(get(bob, uri + "/records/" + record)).get("importedBy").get("displayName").asText())
+                .isEqualTo("Mum");
+    }
+
+    private JsonNode restoreAsAlice(long snapshot) throws IOException {
+        JsonNode preview = ok(post(alice, "/api/snapshots/" + snapshot + "/restore-preview", "{}"));
+        assertThat(FamilyRestoreApplyApiTests.blockers(preview)).isEmpty();
+        return ok(post(alice, "/api/snapshots/" + snapshot + "/restore", FamilyRestoreApplyApiTests.at(preview)));
     }
 }

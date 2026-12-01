@@ -1696,6 +1696,18 @@ Added in OPS-3 (2026-10-26; decided by the PM, as OPS-3's task states them)
 - D-1399 (manager, HIST-4 part d-2) A member who left the budget gets 404 on both routes and the history, and no family item in his list.
 - D-1400 (manager, HIST-4 part d-2) Both version restores throw an `IllegalStateException` with a message when the plan holds no change for the record.
 - D-1401 (manager, HIST-4 part d-2) The similar-entries query reads an entry with no kind as a personal entry (`kind IS NULL OR …`, `IS DISTINCT FROM 'SHARED_EXPENSE'`).
+- D-1405 (chat Claude, HIST-4 part e) Undo (amends D-1326 item 5): the payment account, the paying side and the import stamps may differ after an undo (D-1312, D-1366, D-1323); the oracle lists them as allowed differences.
+- D-1406 (chat Claude, HIST-4 part e) Part e includes one round trip with a version restore of an imported record, personal and family (amends D-1331).
+- D-1407 (chat Claude, HIST-4 part e) With acceptance on, part e re-imports once before the other member's Accept and once after it.
+- D-1408 (chat Claude, HIST-4 part f) A refused restore (D-1384 or any blocker) is a valid outcome of a random restore when preview and write agree on the refusal and nothing changes; refusals are counted per code and reported.
+- D-1409 (chat Claude, HIST-4 part f) Version restores (d-1, d-2) are random operations.
+- D-1410 (chat Claude, HIST-4 part f) Derived entries are checked with the existing `FamilyInvariants` plus explicit "paid later" checks (settles D-1326 item 3).
+- D-1411 (chat Claude, HIST-4 part f) Random imports use small generated files; runs and steps are sized like the existing random tests.
+- D-1412 (manager, HIST-4 part e) The import's stamp of a new reference writes the record's version (cause IMPORT, the importer); before, the next write versioned it as RECONCILE without an actor, which a restore read as another member's change. A stamp that keeps the reference writes none.
+- D-1413 (manager, HIST-4 part e) Restoring the CREATE version (no reference) of a record the import created clears the five import columns (D-1323), so the next import makes a new record; left as is, open for the owner.
+- D-1414 (manager, HIST-4 part e) The RESTAMP of the first file is tested from a second restore of the snapshot after the REPLANNED re-import.
+- D-1415 (manager, HIST-4 part e) The other member's edit is a comment change by the partner made an owner; the import outcomes are compared as a whole before and after the restore.
+- D-1416 (manager, HIST-4 part e) The round trip's file edit moves a date only; with an amount edit the restore moves the owner's own side without a side stamp, so the re-import lists the side as changed in the app and leaves the record (not REPLANNED). Open for the owner.
 
 ## Planned stages
 - F1: analysis and ADR 0003 (done).
@@ -1858,12 +1870,12 @@ HIST-4 family part, book snapshots (design, ADR 0006 section 15, 2026-11-26):
 - D-1323 (manager, HIST-4 family part) The five import columns of a restored family record are written together (V13's CHECK): a target with no external ref sets all five NULL; a target with a ref whose live row still holds its import columns gets `imported_version = version` and keeps the other four (a re-import of the edited file is then REPLANNED); a target with a ref whose live row's columns are NULL (archived, then returned, restored or undone) gets all five: the ref, `content_hash` = the 2b marker, `imported_version = version`, `imported_by_member_id` = the restorer, `imported_at = now()`. Written after the writes, with no version.
 - D-1324 (manager, HIST-4 family part) An ARCHIVED family record has its five import columns cleared, so the next import creates it as new (D-1038), since a deleted record stays deleted for every import (`ImportSync.java:84-86`); a DELETED one keeps them.
 - D-1325 (manager, HIST-4 family part) The planner runs about 15 + 10L statements for L budgets, never per record; the write is per record because posting is; the rehearsal times listed in ADR 0006, 15.8.
-- D-1326 (manager, HIST-4 family part) The test oracle of ADR 0006, 15.9.
+- D-1326 (manager, HIST-4 family part) The test oracle of ADR 0006, 15.9. Item 5 amended by D-1405; item 3 settled by D-1410.
 - D-1327 (manager, HIST-4 family part) Part a: V24 and the book snapshot (full tier).
 - D-1328 (manager, HIST-4 family part) Part b: the planner (quick tier).
 - D-1329 (manager, HIST-4 family part) Part c: the write (quick tier).
 - D-1330 (manager; confirmed by the PM, HIST-4 family part) Part d (split into d-1, personal, built 2026-11-29, and d-2, FAMILY_RECORD, built 2026-12-01, ADR 0006 section 15.15): version restore and archived marks for FAMILY_RECORD; a record someone else changed after the version is refused with `FAMILY_CHANGED_BY_OTHER` (quick tier).
-- D-1331 (manager, HIST-4 family part) Part e: the import round trip (REPLANNED on re-importing the edited file, RESTAMP on the first file), including an archived imported record brought back and its undo with the five import columns together (quick tier).
-- D-1332 (manager, HIST-4 family part) Part f: random tests, new `BookRestoreStateRandomTests` (full tier).
-- D-1333 (manager, HIST-4 family part) Frontend and e2e are a later part.
+- D-1331 (manager, HIST-4 family part) Part e: the import round trip (REPLANNED on re-importing the edited file, RESTAMP on the first file), including an archived imported record brought back and its undo with the five import columns together (quick tier). Amended by D-1406; built 2026-12-01 (ADR 0006, 15.16).
+- D-1332 (manager, HIST-4 family part) Part f: random tests, new `BookRestoreStateRandomTests` (full tier). Settled further by D-1408 to D-1411.
+- D-1333 (manager, HIST-4 family part) Frontend and e2e are a later part. D-1322's preview wording "changed by <member> after your restore; left as it is" is not built and belongs to it.
 - D-1334 (manager, HIST-4 family part) `UserDataService.deleteAll` takes the family ledger rows by ascending id before the personal row, in part a.

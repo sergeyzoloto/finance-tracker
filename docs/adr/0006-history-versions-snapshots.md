@@ -952,7 +952,7 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 
 Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
 15.12), part c built (2026-11-27, section 15.13), part d-1 built (2026-11-29, section 15.14), part d-2 built
-(2026-12-01, section 15.15), parts e and f not built. Section 10 holds the
+(2026-12-01, section 15.15), part e built (2026-12-01, section 15.16), part f not built. Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -1263,6 +1263,7 @@ member id in F:
   (c currencies) plus run, items (one multi-row insert), event and notification. With w_F written records:
   about 15 + 10L + Σ_F (10 + 3·m_F·c_F + w_F·(12 + 3·m_F)) statements, plus 2b's personal part. A month of the rehearsal
   book (about 190 family records, m = 2) is about 3,500 statements.
+  (15.16: the rehearsal timings below are taken at the deploy rehearsal, not in parts e or f.)
 - **Locks held.** The family rows are held for the whole restore, so the other member's family saves wait for it; that
   is the time to measure.
 - **What to time in the rehearsal** (on the restored production dump, median of 3, as D-1041): the book snapshot's
@@ -1285,9 +1286,13 @@ member id in F:
      D-10 checks pass for every member who is caught up (acceptance on: after each one's Accept);
   4. `/api/reports/integrity` passes for the personal ledger and every F;
   5. undo (D-1322) with no change in between gives back the state before the restore in every ledger (records and
-     derived entries), except that the versions and runs of both restores remain.
+     derived entries), except that the versions and runs of both restores remain. (Amended by D-1405, 15.16: the
+     payment account, the paying side and the import stamps may differ too, as D-1312, D-1366 and D-1323 say; the
+     oracle lists them as allowed differences.)
   `LedgerState` gets a family variant (`at(ledgerId, revision, types)` with FAMILY_RECORD and FAMILY_CATEGORY, keeping
   the soft-deleted records with their `deleted` flag) for 2.
+  (Item 3's two options are settled by D-1410, 15.16: the existing `FamilyInvariants` plus explicit "paid later"
+  checks.)
 
 ### 15.10 Implementation parts (point 9)
 
@@ -1327,13 +1332,18 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
   (the round trip with his file, expecting REPLANNED on the re-import of the edited file and RESTAMP on the first
   file; with a partner's place; with the other member's edit in between; an archived imported record that a restore
   brings back and its undo, both checking the five import columns set or NULL together, no 23514); extend
-  `FamilyImportSyncApiTests` and `AcceptImportApiTests`. Tier: targeted, then quick.
+  `FamilyImportSyncApiTests` and `AcceptImportApiTests`. Tier: targeted, then quick. (Amended by D-1406: part e also
+  has one round trip with a version restore of an imported record, personal and family; built 2026-12-01, section
+  15.16, with the fix D-1412.)
 - **D-1332 (manager) f. Random tests.** New `BookRestoreStateRandomTests` (two members, random personal and family
   changes by both, imports, snapshots, restores and undos, the oracle of D-1326 after each, acceptance off and on), and a
   restore step added to `FamilyRecordRandomTests`' operation mix. Tier: targeted at `-Dtests.random.scale=0.1`, then
-  full (new random code).
+  full (new random code). (Settled further by D-1408 to D-1411, 15.16: refusals as valid outcomes, version restores as
+  random operations, the derived-entry checks, the size of the random imports.)
 - **D-1333 (manager) Frontend and e2e are a separate part** after a to f (the preview's KEPT_OTHER_MEMBER list,
   skipped budgets, "paid later" count; FAMILY_RESTORED rows; one e2e spec for two accounts under `E2E_FAMILY=on`).
+  (15.16: D-1322's preview wording "changed by <member> after your restore; left as it is" is not built: the preview
+  answers only the member's name; the sentence belongs to this UI part.)
 - **D-1334 (manager) `UserDataService.deleteAll` takes the family rows by ascending id before the personal row**, the
   2c-1 follow-up, in part a, because book snapshots make the reverse order meet more often.
 
@@ -1776,3 +1786,81 @@ Notes:
   history (D-1377 lifted).
 - The production pre-check of entries with no kind, and what the baseline job does with them, is in
   `deploy/RUNBOOK.md`, "Read-only pre-checks for the next deploy (HIST-4 part d-2)".
+
+### 15.16 Part e as built (2026-12-01)
+
+The import round trip after a restore (D-1323, D-1324, 15.7) is tested through `POST /api/import` with D3c's generated
+files (`src/test/resources/import/d3c/`), never by seeding the import columns: `FamilyRestoreImportApiTests` and
+`FamilyRestoreImportAcceptingApiTests` (acceptance on). The owner imports his file (row 3, his family expense, is r); a
+book snapshot S; an import of the file with row 3 moved by a day (EDITED); the restore of S (r RESTORED, the edited
+file's hash kept, `imported_version` = `version`, both members' derived entries as before the edit); the re-import of the
+edited file (REPLANNED, dry run and commit, the file's version written); a second restore and the re-import of the first
+file (RESTAMP: only the stamp's hash, importer and time change). Also: a row first imported after S (ARCHIVED, all five
+columns NULL, NEW at the re-import, and the archived record's version restore refused with `KEY_COLLISION`, preview and
+write alike, no revision taken); the same round trip for the rows of a place without an account that the owner imports
+(his actor, D-1308); the partner's edit between S and the restore (KEPT_OTHER_MEMBER, r byte for byte, every import
+outcome as a dry run before the restore gave); an archived imported record brought back by the undo (RESTORED_IMPORT_HASH,
+`imported_by` the restorer, `imported_version` = `version`), its re-import (RESTAMP), the undo of the bring-back
+(ARCHIVED again, NULL) and the re-import (NEW), the five columns set or NULL together at every step; version restores of an
+imported personal entry and of an imported family record (REPLANNED, then RESTAMP), a version restore that returns an
+archived imported record (the marker, then RESTAMP) and one to its ARCHIVE version (keys freed, then NEW). With acceptance
+on the re-import is made once before the partner's Accept of the restore and once after it (D-1407).
+`FamilyImportSyncApiTests` adds the marker as `FamilyImportSync.known` and `ImportSync.recognise` see it, and the stamp's
+version; `AcceptImportApiTests` adds a restorer refused with `FAMILY_PENDING_CHANGES` ("Accept the 1 pending change in
+'Home' first"), preview and write, nothing written, then the restore, the re-import and the partner's Accept. No
+migration.
+
+Finding and fix (D-1412): the import creates a family record and then stamps its reference (`FamilyImportSync.stamp`), and
+the reference is part of the record's content (`RecordContents`), but the stamp wrote no version. The next write of the
+record found the drift and wrote a RECONCILE version first, with no actor; D-1308 and D-1386 read a null actor as another
+member's change, so a version restore of any record an import created and later changed was refused with
+`FAMILY_CHANGED_BY_OTHER` (and a book restore whose snapshot lies before that RECONCILE's revision would keep the record
+as KEPT_OTHER_MEMBER). `stamp` now reads whether the reference is new in its own UPDATE (`RETURNING` the old row's
+reference, no extra statement) and, only then, versions the record through `HistoryService.changed` (cause IMPORT, the
+importing member, the import's revision). Tested by `FamilyImportSyncApiTests.stampingANewReferenceIsTheImportersVersion`
+and `FamilyRestoreImportApiTests.aVersionRestoreOfAnImportedFamilyRecord`, which failed before.
+
+Decisions given by the task:
+
+- **D-1405 (chat Claude)** Undo (amends D-1326 item 5): the payment account, the paying side and the import stamps may
+  differ after an undo, per D-1312, D-1366 and D-1323; the oracle lists them as allowed differences.
+- **D-1406 (chat Claude)** Part e includes one round trip with a version restore of an imported record, personal and
+  family. Amends D-1331.
+- **D-1407 (chat Claude)** With acceptance on, part e re-imports once before the other member's Accept and once after it.
+- **D-1408 (chat Claude)** (part f, D-1332) A refused restore (D-1384 or any blocker) is a valid outcome of a random
+  restore when preview and write agree on the refusal and nothing changes; refusals are counted per code and reported.
+- **D-1409 (chat Claude)** (part f) Version restores (d-1, d-2) are random operations.
+- **D-1410 (chat Claude)** (part f) Derived entries are checked with the existing `FamilyInvariants`, plus explicit "paid
+  later" checks (settles D-1326 item 3's two options).
+- **D-1411 (chat Claude)** (part f) Random imports use small generated files; runs and steps are sized like the existing
+  random tests.
+
+Decisions of the build:
+
+- **D-1412 (manager)** The import's stamp of a new reference writes the record's version (the fix above). An imported
+  record created by the import therefore has two versions at one revision, both his: CREATE without the reference and
+  the stamp's UPDATE with it. A stamp that keeps the reference (EDITED, REPLANNED, RESTAMP) writes none. Records imported
+  before the fix keep their history; their drift is versioned as RECONCILE at their next write, as before.
+- **D-1413 (manager)** Restoring the CREATE version of a record the import created (the one without the reference) is
+  D-1323's first case: all five import columns NULL, so the next import of its row makes a second record (NEW). Left as
+  D-1323 says in part e; the tests restore the first version that holds the reference. Open for the owner: whether such a
+  restore should keep the live import columns, or the import should create the record with its reference so that no
+  such version exists.
+- **D-1414 (manager)** "From a restored state" (15.7's RESTAMP of the first file) is reached by restoring S a second time
+  after the REPLANNED re-import: the re-import of the first file right after the REPLANNED one would be EDITED, as the
+  record then holds the edited file.
+- **D-1415 (manager)** For the other member's edit (D-1291) the partner, made an owner (D-14) so that he may change the
+  owner's record, changes its comment, which no file column maps; the re-import's outcome is therefore UNCHANGED with and
+  without the restore, and the tests compare the whole outcome (totals, counts, sync lists, conflicts) of a dry run before
+  the restore with one after it.
+- **D-1416 (manager)** The edit of the file moves a row's date only: an amount edit would also move the owner's own side
+  (D-337), which the restore moves back with the amount (D-1366) without a new side stamp, so the re-import lists the side
+  as changed in the app and leaves the record (D-339), not REPLANNED (checked during the build with a dry run). Whether a restore should stamp the owner's side
+  as it stamps the record (D-1323) is not decided by the ADR; recorded here as open, not changed.
+
+Notes:
+
+- D-1322's preview wording "changed by <member> after your restore; left as it is" is not built (the preview answers the
+  member's name only); it belongs to the UI part (D-1333).
+- D-1325's rehearsal timings are taken at the deploy rehearsal, not in parts e or f.
+- `ledger/api/FamilyCurrencyApiTests#theMembersOwnAccountIsTheFirstLineOfTheirSide` was left as it is.

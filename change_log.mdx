@@ -3,6 +3,29 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 part e: the family import round trip after a restore
+
+Committed as `HIST-4 part e: the family import round trip after a restore`, the commit that adds this entry.
+
+**Changes**
+- Production fix (D-1412, manager): an import that creates a family record now versions the stamp of its reference as the importing member's change (cause `IMPORT`), in `FamilyImportSync.stamp`. Before, the next write added a `RECONCILE` version with no actor, so a version restore of such a record was refused with `FAMILY_CHANGED_BY_OTHER`, and a book restore could keep it as another member's. Records imported before the fix keep their history.
+- Tests: new `FamilyRestoreImportApiTests` and `FamilyRestoreImportAcceptingApiTests` (import, snapshot, restore, re-import: the member's own rows and a place's, a created row archived, another member's edit, bring-back and undo, version restores, acceptance on); extended `FamilyImportSyncApiTests` and `AcceptImportApiTests`.
+- ADR 0006: section 15.16 with D-1405 to D-1411 (chat Claude) and D-1412 to D-1416 (manager), pointers at D-1325, D-1326, D-1331, D-1332 and D-1333; `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`. No migration.
+
+**Verified**
+- Developer's targeted run (`cd backend && ./mvnw -B clean test -Dtest=...`, the import, restore, history and architecture classes): exit 0, `Tests run: 210, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: exit 0, 519 s, `Tests run: 1084, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Strict review, one round: APPROVED, no blocker, five minor points (left open below). It also read `theMembersOwnAccountIsTheFirstLineOfTheirSide`.
+- No frontend change, no e2e run, no full tier: no migration and no test infrastructure change.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- D-1413: restoring an imported record's first version, the one without its reference, clears the import columns, so the next import of its row makes a second record.
+- D-1416: after a restore that moves the payer's amount, the re-import reports the payer's side as changed in the app and leaves the record, instead of `REPLANNED`.
+- Review minor points: an import now runs extra statements for each family record it creates, not measured (inserting the record with its reference would avoid them and D-1413); records imported before the fix still get the `RECONCILE` version at their next write, to be named in the deploy notes; the line-order test covers settlements only, not an expense's payment side, and its last assertion uses `contains`.
+- No test meets `KEY_COLLISION` through a book restore.
+- Part f of section 15.
+
 ## 2026-12-01 · HIST-4 part d-2: restoring one family record's version
 
 Committed as `HIST-4 part d-2: restoring one family record's version`, the commit that adds this entry.

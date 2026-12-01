@@ -8,6 +8,8 @@ import com.example.financetracker.ledger.ConflictException;
 import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.family.ImportSync.Known;
+import com.example.financetracker.ledger.history.HistoryService;
+import com.example.financetracker.ledger.history.RecordType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -23,9 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class FamilyImportSync {
 
     private final JdbcClient jdbc;
+    private final HistoryService history;
 
-    FamilyImportSync(JdbcClient jdbc) {
+    FamilyImportSync(JdbcClient jdbc, HistoryService history) {
         this.jdbc = jdbc;
+        this.history = history;
     }
 
     /**
@@ -70,16 +74,25 @@ public class FamilyImportSync {
         if (other != null) {
             throw new ConflictException("Record %d has the import reference %s already".formatted(other, reference));
         }
-        int stamped = jdbc.sql("""
-                UPDATE family_record
-                SET external_ref = :reference, content_hash = :hash, imported_version = version,
+        // The old row's reference, read in the same statement (o is the row before the UPDATE).
+        Boolean newReference = jdbc.sql("""
+                UPDATE family_record f
+                SET external_ref = :reference, content_hash = :hash, imported_version = f.version,
                     imported_by_member_id = :memberId, imported_at = now()
-                WHERE id = :recordId AND ledger_id = :ledgerId""")
+                FROM family_record o
+                WHERE f.id = :recordId AND f.ledger_id = :ledgerId AND o.id = f.id
+                RETURNING o.external_ref IS DISTINCT FROM f.external_ref""")
                 .param("reference", reference).param("hash", contentHash).param("memberId", family.memberId())
                 .param("recordId", recordId).param("ledgerId", family.ledgerId())
-                .update();
-        if (stamped != 1) {
+                .query(Boolean.class).optional().orElse(null);
+        if (newReference == null) {
             throw new NotFoundException("Record %d not found".formatted(recordId));
+        }
+        if (newReference) {
+            // The reference is part of the record's content (RecordContents): the import's own version holds it, so
+            // no later write finds a drift and versions it as nobody's (RECONCILE), which D-1308 and D-1386 would read
+            // as another member's change.
+            history.changed(family.ledgerId(), RecordType.FAMILY_RECORD, recordId);
         }
     }
 }

@@ -131,7 +131,22 @@ public class FamilyRestorePlanner {
      *        content of each RESTORED or RETURNED one, and null for each one the plan removes
      */
     public record Plan(BudgetPreview preview, Map<Long, Map<String, Object>> categories,
-            Map<RecordType, Map<Long, Change>> changes, int pending, Set<Long> categoryIds) {
+            Map<RecordType, Map<Long, Change>> changes, int pending, Set<Long> categoryIds,
+            Map<Long, Map<String, BigDecimal>> ownDeltas) {
+
+        /**
+         * The plan with one more blocker (a version restore's FAMILY_CHANGED_BY_OTHER, D-1330, D-1386), first in the
+         * list.
+         */
+        public Plan withBlocker(Blocker blocker) {
+            List<Blocker> blockers = new ArrayList<>();
+            blockers.add(blocker);
+            blockers.addAll(preview.blockers());
+            BudgetPreview p = preview;
+            return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
+                    p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
+                    changes, pending, categoryIds, ownDeltas);
+        }
 
         /**
          * The plan with FAMILY_PENDING_CHANGES when he has pending changes in the budget and the plan writes there, or a
@@ -151,7 +166,7 @@ public class FamilyRestorePlanner {
             BudgetPreview p = preview;
             return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
-                    changes, pending, categoryIds);
+                    changes, pending, categoryIds, ownDeltas);
         }
     }
 
@@ -181,6 +196,16 @@ public class FamilyRestorePlanner {
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Plan plan(LedgerScope family, String name, long m, List<Candidate> candidates, boolean inconsistent) {
+        return plan(family, name, m, candidates, inconsistent, null);
+    }
+
+    /**
+     * As {@link #plan(LedgerScope, String, long, List, boolean)}; with {@code only} set (a version restore of that one
+     * record, HIST-4 part d-2), the candidates' shares and links are that record's, whatever its versions' revisions.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Plan plan(LedgerScope family, String name, long m, List<Candidate> candidates, boolean inconsistent,
+            Long only) {
         List<Blocker> blockers = new ArrayList<>();
         if (inconsistent) {
             blockers.add(new Blocker(null, null, HISTORY_INCONSISTENT,
@@ -194,7 +219,7 @@ public class FamilyRestorePlanner {
         WRITTEN.forEach(outcome -> items.put(outcome, new ArrayList<>()));
         if (inconsistent) {
             return new Plan(new BudgetPreview(family.ledgerId(), name, counts, items, 0, null, 0, List.of(),
-                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Set.of());
+                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Set.of(), Map.of());
         }
         long me = family.memberId();
 
@@ -203,11 +228,11 @@ public class FamilyRestorePlanner {
         Map<Long, Live> records = records(family);
         Map<Long, Map<Long, ShareRow>> liveShares = new HashMap<>();
         Map<Long, List<Object>> liveShareContent = new HashMap<>();
-        candidateShares(family, m, liveShares, liveShareContent);
+        candidateShares(family, m, only, liveShares, liveShareContent);
         Map<Long, Member> members = members(family);
         Map<Long, Map<String, Object>> liveCategories = categories(family);
         Map<Long, Integer> postingUses = postingUses(family);
-        Map<Long, List<Link>> links = links(family, m, me);
+        Map<Long, List<Link>> links = links(family, m, only, me);
 
         // Outcomes (D-1309, D-1310).
         Map<Key, String> outcomes = new TreeMap<>();
@@ -348,8 +373,9 @@ public class FamilyRestorePlanner {
             // only the restorer then, and their Accept finds it where it is.
             Long payingMember = target.type().equals(SETTLEMENT)
                     ? (target.authorId() == target.payerId() || Objects.equals(target.authorId(), target.payeeId())
-                            ? target.authorId() : null)
-                    : target.payerId();
+                            ? Long.valueOf(target.authorId()) : null)
+                    // boxed: unboxing the inner null (a settlement its recorder isn't a side of) threw before
+                    : Long.valueOf(target.payerId());
             Link own = recordLinks.stream().filter(l -> l.memberId() == me).findFirst().orElse(null);
             Member payer = payingMember == null ? null : members.get(payingMember);
             boolean posted = payer != null && payer.hasAccount() && payer.status() == MemberStatus.ACTIVE
@@ -436,7 +462,86 @@ public class FamilyRestorePlanner {
                 List.copyOf(blockers));
         Set<Long> categoryIds = new HashSet<>(liveCategories.keySet());
         categoryIds.addAll(categoryChanges.keySet());
-        return new Plan(preview, categoryChanges, changes, pendingCount, Set.copyOf(categoryIds));
+        return new Plan(preview, categoryChanges, changes, pendingCount, Set.copyOf(categoryIds),
+                ownDeltas(outcomes, records, links, later, checkedOf, byKey, members, me));
+    }
+
+    /**
+     * What the write does to the restorer's own accounts (D-1384, D-1391, D-1395 as corrected), mirroring
+     * {@code FamilyPostingService.post} with {@code Payment.Restored}: per account and currency, the change of its
+     * balance through his payment or settlement side on it (a link that isn't system-owned, whose line on his account
+     * the links statement read). The side keeps its entry only when the target still gives him a side of the same link
+     * type (an expense's or income's payer: PAYMENT; a settlement's payer or payee: SETTLEMENT) and he is posted on the
+     * target's date, and the payment isn't going to "paid later"; otherwise its line leaves the account. A kept side is
+     * posted again on the same account: the record's paying side (his as payer or as the settlement's recorder) with
+     * the plan's paying side (amount and currency, D-1366), any other side of a settlement with the amount and currency
+     * its line holds; in the direction of the target's side (out for an expense's payer and a settlement's payer, in for
+     * an income's receiver and a settlement's payee), with the target's sign (negative for a refund).
+     */
+    private static Map<Long, Map<String, BigDecimal>> ownDeltas(Map<Key, String> outcomes, Map<Long, Live> records,
+            Map<Long, List<Link>> links, Map<Long, Boolean> later, Map<Long, Checked> checkedOf,
+            Map<Key, Candidate> byKey, Map<Long, Member> members, long me) {
+        Map<Long, Map<String, BigDecimal>> deltas = new TreeMap<>();
+        Member mine = members.get(me);
+        outcomes.forEach((key, outcome) -> {
+            if (key.type() != RecordType.FAMILY_RECORD || !WRITTEN.contains(outcome)) {
+                return;
+            }
+            Live live = records.get(key.id());
+            for (Link link : links.getOrDefault(key.id(), List.of())) {
+                if (link.memberId() != me || link.systemOwned() || link.accountId() == null
+                        || link.ownAmount() == null) {
+                    continue;
+                }
+                Map<String, BigDecimal> account = deltas.computeIfAbsent(link.accountId(), k -> new TreeMap<>());
+                // The line it holds now goes; what the posting writes instead, if anything, comes back below.
+                account.merge(link.ownCurrency(), link.ownAmount().negate(), BigDecimal::add);
+                boolean removed = outcome.equals("DELETED") || outcome.equals("ARCHIVED");
+                if (removed || Boolean.TRUE.equals(later.get(key.id())) || live == null) {
+                    continue;
+                }
+                RecordRow target = target(byKey.get(key).targetContent(), live.row());
+                String linkType;
+                boolean out;
+                boolean original;
+                if (target.type().equals(SETTLEMENT)) {
+                    if (target.payerId() == me) {
+                        linkType = "SETTLEMENT";
+                        out = true;
+                    } else if (Objects.equals(target.payeeId(), me)) {
+                        linkType = "SETTLEMENT";
+                        out = false;
+                    } else {
+                        continue; // no side of his any more: deleted
+                    }
+                    original = target.authorId() == me;
+                } else if (target.payerId() == me) {
+                    linkType = "PAYMENT";
+                    out = !target.type().equals(FamilyRecordRules.INCOME);
+                    original = true;
+                } else {
+                    continue; // no longer the payer: his payment is deleted
+                }
+                boolean posted = mine != null && mine.hasAccount() && mine.status() == MemberStatus.ACTIVE
+                        && !mine.joinDate().isAfter(target.date());
+                if (!posted || !link.type().equals(linkType)) {
+                    continue; // not posted, or a side of another link type: written new, on his placeholder
+                }
+                BigDecimal amount;
+                String currency;
+                Checked checked = checkedOf.get(key.id());
+                if (original && checked != null && checked.side() != null) {
+                    amount = checked.side().amount().abs();
+                    currency = checked.side().currency();
+                } else {
+                    amount = link.ownAmount().abs();
+                    currency = link.ownCurrency();
+                }
+                BigDecimal signed = target.refund() ? amount.negate() : amount;
+                account.merge(currency, out ? signed.negate() : signed, BigDecimal::add);
+            }
+        });
+        return deltas;
     }
 
     // --- In memory ---
@@ -472,7 +577,8 @@ public class FamilyRestorePlanner {
     }
 
     /** A payment's or a settlement side's link that isn't detached; the account of his own side on an account. */
-    private record Link(long memberId, String type, boolean systemOwned, Long accountId, String accountDefault) {
+    private record Link(long memberId, String type, boolean systemOwned, Long accountId, String accountDefault,
+            BigDecimal ownAmount, String ownCurrency) {
     }
 
     private static boolean removal(String op) {
@@ -624,17 +730,19 @@ public class FamilyRestorePlanner {
     }
 
     /** The shares of the records with a version after M: as rows (magnitudes) and as content (stored signs). */
-    private void candidateShares(LedgerScope family, long m, Map<Long, Map<Long, ShareRow>> rows,
+    private void candidateShares(LedgerScope family, long m, Long only, Map<Long, Map<Long, ShareRow>> rows,
             Map<Long, List<Object>> content) {
         jdbc.sql("""
                 SELECT s.record_id, s.member_id, s.amount, s.share_bp, s.updated_by_member_id, s.updated_at
                 FROM family_share s
                 WHERE s.ledger_id = :ledgerId
-                  AND s.record_id IN (SELECT v.record_id FROM record_version v
-                                      WHERE v.ledger_id = :ledgerId AND v.revision > :m
-                                        AND v.record_type = 'FAMILY_RECORD')
+                  AND (s.record_id = CAST(:only AS bigint)
+                       OR CAST(:only AS bigint) IS NULL
+                          AND s.record_id IN (SELECT v.record_id FROM record_version v
+                                              WHERE v.ledger_id = :ledgerId AND v.revision > :m
+                                                AND v.record_type = 'FAMILY_RECORD'))
                 ORDER BY s.record_id, s.member_id""")
-                .param("ledgerId", family.ledgerId()).param("m", m)
+                .param("ledgerId", family.ledgerId()).param("m", m).param("only", only)
                 .query(row -> {
                     long record = row.getLong("record_id");
                     long member = row.getLong("member_id");
@@ -701,28 +809,31 @@ public class FamilyRestorePlanner {
      * The payment and settlement links of the records with a version after M that aren't detached; for the member's
      * own side on an account of his, that account and its default currency.
      */
-    private Map<Long, List<Link>> links(LedgerScope family, long m, long me) {
+    private Map<Long, List<Link>> links(LedgerScope family, long m, Long only, long me) {
         Map<Long, List<Link>> links = new HashMap<>();
         jdbc.sql("""
                 SELECT l.record_id, l.member_id, l.link_type, l.system_owned, own.id AS account_id,
-                       own.default_currency
+                       own.default_currency, own.amount AS own_amount, own.currency AS own_currency
                 FROM family_entry_link l
                 LEFT JOIN LATERAL (
-                    SELECT a.id, a.default_currency FROM posting p JOIN account a ON a.id = p.account_id
+                    SELECT a.id, a.default_currency, p.amount, p.currency FROM posting p JOIN account a ON a.id = p.account_id
                     WHERE p.entry_id = l.entry_id AND l.member_id = :me AND NOT l.system_owned
                       AND a.family_ledger_id IS NULL AND NOT a.is_system
                     ORDER BY p.line_no LIMIT 1) own ON TRUE
                 WHERE l.family_ledger_id = :ledgerId AND l.detached_at IS NULL
                   AND l.link_type IN ('PAYMENT', 'SETTLEMENT')
-                  AND l.record_id IN (SELECT v.record_id FROM record_version v
-                                      WHERE v.ledger_id = :ledgerId AND v.revision > :m
-                                        AND v.record_type = 'FAMILY_RECORD')
+                  AND (l.record_id = CAST(:only AS bigint)
+                       OR CAST(:only AS bigint) IS NULL
+                          AND l.record_id IN (SELECT v.record_id FROM record_version v
+                                              WHERE v.ledger_id = :ledgerId AND v.revision > :m
+                                                AND v.record_type = 'FAMILY_RECORD'))
                 ORDER BY l.record_id, l.id""")
-                .param("ledgerId", family.ledgerId()).param("m", m).param("me", me)
+                .param("ledgerId", family.ledgerId()).param("m", m).param("me", me).param("only", only)
                 .query(row -> {
                     links.computeIfAbsent(row.getLong("record_id"), k -> new ArrayList<>()).add(new Link(
                             row.getLong("member_id"), row.getString("link_type"), row.getBoolean("system_owned"),
-                            row.getObject("account_id", Long.class), row.getString("default_currency")));
+                            row.getObject("account_id", Long.class), row.getString("default_currency"),
+                            row.getBigDecimal("own_amount"), row.getString("own_currency")));
                 });
         return links;
     }

@@ -119,9 +119,10 @@ class HistoryReadApiTests extends FamilyApiTest {
                     .isEqualTo(journal.get("content").get(i).get("changes"));
         }
         assertThat(Answers.mentions(page, "CURRENT_ACCOUNT")).isFalse();
-        // HIST-4 part d-1 (D-1377): a family record's history holds no restoreArchived field until part d-2.
-        assertThat(page.has("restoreArchived")).isFalse();
-        page.get("content").forEach(v -> assertThat(v.has("restoreArchived")).isFalse());
+        // HIST-4 part d-2 (lifts D-1377): a family record's history has the restoreArchived marks too.
+        assertThat(page.get("restoreArchived").asBoolean()).isFalse();
+        page.get("content").forEach(v -> assertThat(v.get("restoreArchived").isBoolean()).isTrue());
+        page.get("content").forEach(v -> assertThat(v.get("restoreArchived").asBoolean()).isFalse());
 
         // A non-member reads it as a record that doesn't exist.
         String stranger = newUser();

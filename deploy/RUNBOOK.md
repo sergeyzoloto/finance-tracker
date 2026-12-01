@@ -1913,6 +1913,38 @@ was on 2026-10-08 (scheduled 2026-10-07T06:10:34Z, during F8c's and F8d's deploy
   with the distance and never refuse; `rollback.sh` only warns. A checklist whose `run` is still an older script applies
   the window by hand in its pre-flight (F8f's checklist does).
 
+## Read-only pre-checks for the next deploy (HIST-4 part d-2, 2026-12-01)
+
+The next deploy's checklist (the batch that brings HIST-4's parts to production) runs this in its server pre-flight,
+read only, and sends the output to the PM with the rest. It counts the journal entries that have no kind
+(`journal_entry.kind` is nullable since V2), per ledger: the ledger's id and type only, no name, and how many of them
+have no version (`record_version`). Production's image before HIST-4 part d-1 left such entries out of the baseline job
+and the restore's plan (ADR 0006, 15.14, "Finding (fixed in review)"); the image of part d-1 and later includes them.
+The first line is the total, also when it is 0; then one line per ledger that has any. Tried on a throwaway local
+database migrated by the repository's migrations (V1 to V25), as `finance_checks` with
+`default_transaction_read_only = on`: it printed `entries without kind 2, of them without a version 1` and
+`ledger 3 PERSONAL: entries without kind 2, of them without a version 1` for two such entries, one with a version.
+
+```bash
+# On the server (read only)
+cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "SELECT line FROM (SELECT 0 AS n, 0 AS l, 'entries without kind ' || count(*) || ', of them without a version ' || count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM app.record_version v WHERE v.ledger_id = e.ledger_id AND v.record_type = 'ENTRY' AND v.record_id = e.id)) AS line FROM app.journal_entry e WHERE e.kind IS NULL UNION ALL SELECT 1, e.ledger_id, 'ledger ' || e.ledger_id || ' ' || l.type || ': entries without kind ' || count(*) || ', of them without a version ' || count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM app.record_version v WHERE v.ledger_id = e.ledger_id AND v.record_type = 'ENTRY' AND v.record_id = e.id)) FROM app.journal_entry e JOIN app.ledger l ON l.id = e.ledger_id WHERE e.kind IS NULL GROUP BY e.ledger_id, l.type) AS lines ORDER BY n, l" </dev/null
+```
+
+What the new image's history baseline job (`HistoryJobs.baseline`, at the api's first start, in the background, in
+chunks of 250 records per transaction) does with each such entry, which it now lists (`liveIds`: `kind IS NULL OR kind
+NOT LIKE 'FAMILY\_%'`):
+
+- **no version** ("without a version" above): one BASELINE version (op BASELINE, cause BASELINE, actor SYSTEM, at the
+  ledger's current revision; no revision taken, no event), its content the live entry with `kind` null;
+- **a latest version whose content equals the live entry**: nothing is written;
+- **a latest version whose content differs** (a write of an older image without a version): one version of op
+  BASELINE with cause RECONCILE, as for any drifted record;
+- **family-derived entries** have a `FAMILY_*` kind, never null, so none is counted here, and the job still skips them;
+- **deleted entries** (a version whose row is gone) are handled as before, by kind or not: a DELETE version (cause
+  RECONCILE) when their latest version isn't a DELETE or ARCHIVE (`goneIds` reads the row by id, whatever its kind).
+
+A chunk that fails (a user's change raced it) is logged and left for the next start; the lazy baseline covers the gap.
+
 ## HIST-1's deploy checklist with the suite
 
 **What this is, in one paragraph.** One stage, HIST-1 (record versions and the activity log, ADR 0006, D-989 to D-1061), two commits: `f8349ac7a4858d1e57f938738a5b7593a7e24276` (documents only: the records of OPS-6b, PERF-1 and WEB-1, ADR 0006 accepted) and `<M>`, the stage (**one migration, V19**; both images new; nothing visible but the privacy policy's new section). The migration is additive and written so that the previous image runs on it and writes normally (D-1040): the checklist ends with a drill that shows `rollback.sh` going to `d44df66` is not refused, and the proof that the previous image works on V19 was made on the laptop (the report). The api, when it starts on V19, runs the baseline job in the background (D-1020) and everyone signs in again (the api is recreated).

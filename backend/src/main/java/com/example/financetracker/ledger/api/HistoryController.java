@@ -50,8 +50,12 @@ class HistoryController {
     private final RestorePlanner restores;
     private final RestoreService restoring;
 
-    /** @param atRevision the personal ledger's revision the preview was made at (D-1371) */
-    record VersionRestoreRequest(Long atRevision) {
+    /**
+     * @param atRevision the personal ledger's revision the preview was made at (D-1371)
+     * @param atRevisions each ledger's revision at the preview, as it answers them; a family record's restore needs
+     *        it (D-1362, D-1387) and it decides when both are sent
+     */
+    record VersionRestoreRequest(Long atRevision, java.util.Map<Long, Long> atRevisions) {
     }
 
     HistoryController(RecordHistory history, FamilyRecordService records, LedgerAccess access, FamilySwitch family,
@@ -80,25 +84,38 @@ class HistoryController {
             // As an unknown path: there is no such history.
             throw new NoResourceFoundException(HttpMethod.GET, request.getRequestURI().substring(1));
         }
-        // The record's family budget is one the caller is an ACTIVE member of, or the record answers as missing.
-        for (LedgerScope scope : access.families(user.id())) {
-            if (history.exists(scope, RecordType.FAMILY_RECORD, recordId)) {
-                return records.history(scope, recordId, page, size);
+        return records.history(budgetOf(user, recordId), recordId, page, size);
+    }
+
+    /**
+     * The family budget of a family record among the caller's ACTIVE budgets (D-1385), or 404 as a missing record,
+     * also with the family switch off.
+     */
+    private LedgerScope budgetOf(CurrentUser user, long recordId) {
+        if (family.enabled()) {
+            for (LedgerScope scope : access.families(user.id())) {
+                if (history.exists(scope, RecordType.FAMILY_RECORD, recordId)) {
+                    return scope;
+                }
             }
         }
         throw new NotFoundException("Family record " + recordId + " not found");
     }
 
     /**
-     * The read-only plan of restoring one record to its version {@code seq} (HIST-4 part 2a): nothing is written. A
-     * family record's versions have no restore yet (409); an unknown record type is refused (400).
+     * The read-only plan of restoring one record to its version {@code seq} (HIST-4 parts 2a and d-2): nothing is
+     * written. A family record's is found in the caller's ACTIVE budgets (404 otherwise, D-1385); a family category has
+     * no version restore (409); an unknown record type is refused (400).
      */
     @PostMapping("/api/history/{recordType}/{recordId}/versions/{seq}/restore-preview")
-    RestorePlanner.Preview restorePreview(LedgerScope personal, @PathVariable String recordType,
+    RestorePlanner.Preview restorePreview(CurrentUser user, LedgerScope personal, @PathVariable String recordType,
             @PathVariable long recordId, @PathVariable int seq) {
         Optional<RecordType> type = PERSONAL.stream().filter(t -> t.name().equals(recordType)).findFirst();
         if (type.isPresent()) {
             return restores.ofVersion(personal, type.get(), recordId, seq).preview();
+        }
+        if (RecordType.FAMILY_RECORD.name().equals(recordType)) {
+            return restores.ofFamilyVersion(personal, budgetOf(user, recordId), recordId, seq).preview();
         }
         if (recordType.startsWith("FAMILY_")) {
             throw new ConflictException("A family budget has no restores yet", SnapshotService.FAMILY_UNSUPPORTED);
@@ -107,21 +124,23 @@ class HistoryController {
     }
 
     /**
-     * Restores one personal record to its version {@code seq} (HIST-4 part d-1, D-1237, D-1371): 404 for a version the
-     * caller's personal ledger doesn't hold, 400 without {@code atRevision}, 409 {@code RESTORE_STALE}, 422 with the
-     * blockers. A family record's version has no restore yet (409), a family category's none (409, as its preview).
+     * Restores one record to its version {@code seq} (HIST-4 parts d-1 and d-2, D-1237, D-1371, D-1385 to D-1389): 404
+     * for a version the caller can't see, 400 without a revision, 409 {@code RESTORE_STALE}, 422 with the blockers. A
+     * family record's restore covers his personal ledger and the record's budget and needs {@code atRevisions}; a
+     * family category has none (409, as its preview).
      */
     @PostMapping("/api/history/{recordType}/{recordId}/versions/{seq}/restore")
-    RestoreService.Result restore(LedgerScope personal, @PathVariable String recordType, @PathVariable long recordId,
-            @PathVariable int seq, @RequestBody(required = false) VersionRestoreRequest body) {
+    RestoreService.Result restore(CurrentUser user, LedgerScope personal, @PathVariable String recordType,
+            @PathVariable long recordId, @PathVariable int seq,
+            @RequestBody(required = false) VersionRestoreRequest body) {
         Optional<RecordType> type = PERSONAL.stream().filter(t -> t.name().equals(recordType)).findFirst();
         if (type.isPresent()) {
             return restoring.restoreVersion(personal, type.get(), recordId, seq,
                     body == null ? null : body.atRevision());
         }
         if (RecordType.FAMILY_RECORD.name().equals(recordType)) {
-            throw new ConflictException("A family record's version can't be restored yet",
-                    "VERSION_RESTORE_NOT_AVAILABLE");
+            return restoring.restoreFamilyVersion(personal, budgetOf(user, recordId), recordId, seq,
+                    body == null ? null : body.atRevision(), body == null ? null : body.atRevisions());
         }
         if (recordType.startsWith("FAMILY_")) {
             throw new ConflictException("A family budget has no restores yet", SnapshotService.FAMILY_UNSUPPORTED);
@@ -130,25 +149,31 @@ class HistoryController {
     }
 
     /**
-     * The personal records a restore removed, newest first (D-1238, D-1378); {@code type} one of ENTRY, ACCOUNT,
-     * CATEGORY, COUNTERPARTY, or all of them when absent.
+     * The records a restore removed, newest first (D-1238, D-1378, D-1390): the personal ones, and with the family
+     * switch on the family records of the budgets the caller is ACTIVE in; {@code type} one of ENTRY, ACCOUNT,
+     * CATEGORY, COUNTERPARTY, FAMILY_RECORD (switch on), or all of them when absent.
      */
     @GetMapping("/api/history/archived")
-    RecordHistory.ArchivedPage archived(LedgerScope personal, @RequestParam(required = false) String type,
+    RecordHistory.ArchivedPage archived(CurrentUser user, LedgerScope personal,
+            @RequestParam(required = false) String type,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "50") @Min(1) @Max(200) int size) {
         List<RecordType> types = PERSONAL;
+        boolean families = family.enabled();
         if (type != null) {
             types = PERSONAL.stream().filter(t -> t.name().equals(type)).toList();
-            if (types.isEmpty()) {
+            families = families && RecordType.FAMILY_RECORD.name().equals(type);
+            if (types.isEmpty() && !families) {
                 if (type.startsWith("FAMILY_")) {
-                    throw new InvalidRequestException("Only entries, accounts, categories and counterparties are "
-                            + "listed here", "RECORD_TYPE_UNSUPPORTED");
+                    throw new InvalidRequestException(family.enabled()
+                            ? "Only entries, accounts, categories, counterparties and family records are listed here"
+                            : "Only entries, accounts, categories and counterparties are listed here",
+                            "RECORD_TYPE_UNSUPPORTED");
                 }
                 throw new InvalidRequestException("Unknown record type " + type, "RECORD_TYPE_UNKNOWN");
             }
         }
-        return history.archived(personal, types, page, size);
+        return history.archived(personal, types, families ? access.families(user.id()) : List.of(), page, size);
     }
 
     /** A refused version restore: the rules' problem with the plan's blockers, nothing written. */

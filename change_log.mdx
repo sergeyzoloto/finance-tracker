@@ -3,6 +3,35 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-01 · HIST-4 part d-2: restoring one family record's version
+
+Committed as `HIST-4 part d-2: restoring one family record's version`, the commit that adds this entry.
+
+**Changes**
+- `POST /api/history/FAMILY_RECORD/{id}/versions/{seq}/restore` and its `restore-preview` restore one family record to an earlier version, in a budget where the member is ACTIVE (else 404), with the preview's `atRevisions`. It writes through parts b and c (`FamilyRestoreWriter`, no second write path), with their payments, acceptance, runs, events and `FAMILY_RESTORED` notification, and a `BEFORE_RESTORE` snapshot of the personal ledger and that budget. A record someone else changed after the chosen version is blocked (`FAMILY_CHANGED_BY_OTHER`). `FAMILY_CATEGORY` keeps its 409; the interim 409 `VERSION_RESTORE_NOT_AVAILABLE` is gone.
+- `GET /api/history/archived` and `restoreArchived` cover family records of the budgets the member is ACTIVE in.
+- D-1384 (chat Claude; confirmed by Sergey): every restore, version or snapshot, personal or family, is blocked (`INVALID_TARGET`) when it would leave an account archived while it holds money. D-1391 (manager; confirmed by Sergey): only a state the restore itself makes; an account archived with money before it does not block.
+- A restore re-reads the member's membership in the family budget: the write answers 409 `RESTORE_STALE` if the member left meanwhile, the preview 404 (D-1402). Fixed a 500 from the part b planner on a settlement version whose recorder is on neither side (D-1403).
+- `EntryMatchService` includes entries with no `kind`. Both version restores fail explicitly if the plan holds no change for the record.
+- `deploy/RUNBOOK.md`: a read-only pre-check for the next deploy counting entries with no `kind` per ledger, and what the baseline job does with them. Nothing was run on a server.
+- Tests: new `FamilyVersionRestoreApiTests`, `FamilyVersionRestoreAcceptingApiTests`, `FamilyVersionRestoreStatementsApiTests`, `FamilyVersionRestoreStatementsAcceptingApiTests`, `ArchivedListStatementsApiTests`, `RestoreHoldsMoneyApiTests`; extended `DataIsolationApiTests`, `EntryMatchApiTests`, `FamilySwitchOffApiTests`, `HistoryReadApiTests`, `RestorePreviewApiTests`, `RestoreVersionApiTests`.
+- ADR 0006 section 15.15 with D-1385 to D-1404 (manager); `docs/family-budget/requirements.md`, `docs/claude/backend-map.md`, `docs/claude/test-catalog.md`. No migration.
+- `FamilyCurrencyApiTests.theMembersOwnAccountIsTheFirstLineOfTheirSide` (test only, added after the review for its minor point) pins what the D-1384 check relies on: the posting writer puts the member's own account on line 0 of their side, and no other line is on one.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`, on the final code with the line-order test: exit 0, 491 s, `Tests run: 1064, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. After the review fix, before that test: exit 0, 499 s, `Tests run: 1063, Failures: 0, Errors: 0, Skipped: 0`. Before the review fix: exit 0, 469 s, `Tests run: 1055, Failures: 0, Errors: 0, Skipped: 0`.
+- Statements for 10 and for 1,000 family records: version preview 32 and 32 with acceptance off, 33 and 33 with it on; version restore 156 and 156, 131 and 131; archived list 4 and 4.
+- The runbook query was run on a throwaway local PostgreSQL migrated V1 to V25 as `finance_checks`.
+- No frontend change; no e2e run, by the owner's instruction. No full tier: no migration and no test infrastructure change.
+- Strict review: round 1 REJECTED (the D-1384 check assumed the member's payment survives a restore that names another payer; rewritten, D-1395), round 2 APPROVED with one minor point, closed by the line-order test above (that test was not reviewed).
+- `cd backend && ./mvnw -B clean test -Dtest='FamilyCurrencyApiTests'`: exit 0, `Tests run: 7, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. Its first run failed (exit 1, 1 failure) on a mistake in the new test's query.
+- `scripts/check-forbidden-names.sh` on the tree: exit 0.
+
+**Open**
+- No `FAMILY_CATEGORY` version restore: a record whose category is gone can be brought back only through a snapshot restore.
+- No screen restores a version or lists archived records; the UI part (D-1333).
+- Parts e and f of section 15.
+
 ## 2026-11-29 · HIST-4 part d-1: restoring one personal record's version
 
 Committed as `HIST-4 part d-1: restoring one personal record's version`, the commit that adds this entry.

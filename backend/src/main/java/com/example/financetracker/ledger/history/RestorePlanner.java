@@ -65,6 +65,8 @@ public class RestorePlanner {
     public static final String KEY_COLLISION = "KEY_COLLISION";
     public static final String DERIVED_RECORD = "DERIVED_RECORD";
     public static final String FAMILY_GUARDED = "FAMILY_GUARDED";
+    /** A version restore of a family record that another member, or nobody known, changed after it (D-1330, D-1386). */
+    public static final String FAMILY_CHANGED_BY_OTHER = "FAMILY_CHANGED_BY_OTHER";
 
     private static final LedgerValidator VALIDATOR = new LedgerValidator();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() { };
@@ -185,6 +187,7 @@ public class RestorePlanner {
         List<FamilyRestorePlanner.SkippedBudget> skipped = null;
         Map<Long, Long> atRevisions = new LinkedHashMap<>();
         Map<Long, Map<String, Object>> familyCategories = new HashMap<>();
+        Map<Long, Map<String, BigDecimal>> familyDeltas = new HashMap<>();
         List<BookLedger> rows = familySwitch.enabled() ? bookLedgers(scope, snapshotId) : List.of();
         if (!rows.isEmpty()) {
             planned = new ArrayList<>();
@@ -202,9 +205,12 @@ public class RestorePlanner {
                 atRevisions.put(family.ledgerId(), plan.head());
                 planned.add(plan);
                 familyCategories.putAll(plan.plan().categories());
+                plan.plan().ownDeltas().forEach((account, byCurrency) -> byCurrency.forEach((currency, amount) ->
+                        familyDeltas.computeIfAbsent(account, k -> new TreeMap<>()).merge(currency, amount,
+                                BigDecimal::add)));
             }
         }
-        Plan personal = compute(scope, "SNAPSHOT", target, targets, false, familyCategories);
+        Plan personal = compute(scope, "SNAPSHOT", target, targets, false, familyCategories, familyDeltas);
         Preview p = personal.preview();
         // D-1359: his pending changes block a budget the restore writes to, or whose category a restored personal
         // entry uses; the categories those entries use are read from the plan's own contents.
@@ -367,7 +373,89 @@ public class RestorePlanner {
         Target target = target((String) row[1], (String) row[2], (byte[]) row[3], (Long) row[4]);
         Map<Key, Target> targets = new TreeMap<>();
         targets.put(new Key(type, recordId), target);
-        return compute(scope, "VERSION", revision, targets, true, Map.of());
+        return compute(scope, "VERSION", revision, targets, true, Map.of(), Map.of());
+    }
+
+    /**
+     * The plan of restoring one family record to its version {@code seq} (HIST-4 part d-2, D-1330, D-1385 to D-1388):
+     * the personal ledger (no record of it changes, but its own checks apply and a family payment may move money on
+     * one of his accounts, D-1391) and the record's budget, planned by {@link FamilyRestorePlanner} with the chosen
+     * version as the target. Every version after the chosen one (a higher seq) must be his own; else the blocker
+     * FAMILY_CHANGED_BY_OTHER names the latest other actor (D-1354's names; "someone else" when none has an actor).
+     *
+     * @param family the record's budget, as the restorer (one he is ACTIVE in)
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Plan ofFamilyVersion(LedgerScope scope, LedgerScope family, long recordId, int seq) {
+        personalOnly(scope);
+        long f = family.ledgerId();
+        // D-1402: the budget was found before this transaction; in its snapshot he must still be an ACTIVE member.
+        boolean active = jdbc.sql("""
+                SELECT EXISTS (SELECT FROM ledger_member WHERE id = :m AND ledger_id = :f AND status = 'ACTIVE')""")
+                .param("m", family.memberId()).param("f", f).query(Boolean.class).single();
+        if (!active) {
+            throw new NotFoundException("Family record " + recordId + " not found");
+        }
+        var row = jdbc.sql("""
+                SELECT id, revision, op, content::text AS content, content_hash FROM record_version
+                WHERE ledger_id = :f AND record_type = 'FAMILY_RECORD' AND record_id = :id AND seq = :seq""")
+                .param("f", f).param("id", recordId).param("seq", seq)
+                .query((r, n) -> new Object[] {r.getLong("revision"), r.getString("op"), r.getString("content"),
+                        r.getBytes("content_hash"), r.getLong("id")})
+                .optional().orElseThrow(() -> new NotFoundException("Version " + seq + " of family record " + recordId
+                        + " not found"));
+        long revision = (long) row[0];
+        record LedgerRow(String name, long head) {
+        }
+        LedgerRow ledgerRow = jdbc.sql("SELECT name, revision FROM ledger WHERE id = :f").param("f", f)
+                .query((r, n) -> new LedgerRow(r.getString("name"), r.getLong("revision"))).single();
+        Map<RecordType, Long> counts = state.counts(family, ledgerRow.head(), LedgerState.FAMILY);
+        boolean inconsistent = false;
+        for (RecordType type : LedgerState.FAMILY) {
+            if (jobs.liveIds(type, f).size() != counts.get(type)) {
+                inconsistent = true;
+            }
+        }
+        // D-1386: the versions after the chosen one, by seq (a BASELINE takes revision - 1, so not by revision).
+        record After(Boolean mine, String other, boolean anyOther) {
+        }
+        After after = jdbc.sql("""
+                SELECT g.mine, g.other IS NOT NULL AS any_other,
+                       CASE WHEN g.other IS NULL THEN NULL
+                            WHEN o.id IS NULL OR o.status = 'FORMER' THEN 'Former member'
+                            ELSE o.display_name END AS other_name
+                FROM (SELECT bool_and(actor_member IS NOT DISTINCT FROM :me) AS mine,
+                             (array_agg(actor_member ORDER BY seq DESC)
+                                  FILTER (WHERE actor_member IS NOT NULL AND actor_member <> :me))[1] AS other
+                      FROM record_version
+                      WHERE ledger_id = :f AND record_type = 'FAMILY_RECORD' AND record_id = :id AND seq > :seq) g
+                LEFT JOIN ledger_member o ON o.id = g.other AND o.ledger_id = :f""")
+                .param("f", f).param("id", recordId).param("seq", seq).param("me", family.memberId())
+                .query((r, n) -> new After(r.getObject("mine", Boolean.class), r.getString("other_name"),
+                        r.getBoolean("any_other")))
+                .single();
+        FamilyRestorePlanner.Candidate candidate = new FamilyRestorePlanner.Candidate(RecordType.FAMILY_RECORD,
+                recordId, true, null, (String) row[1], read((String) row[2]), (byte[]) row[3], (Long) row[4]);
+        FamilyRestorePlanner.Plan part = families.plan(family, ledgerRow.name(), revision,
+                inconsistent ? List.of() : List.of(candidate), inconsistent, recordId);
+        // A record changed by someone else is refused as a whole: its family writes don't count for D-1384 (D-1393).
+        Plan personal = compute(scope, "VERSION", revision, new TreeMap<>(), true, Map.of(),
+                Boolean.FALSE.equals(after.mine()) ? Map.of() : part.ownDeltas());
+        part = part.withPending(false);
+        if (Boolean.FALSE.equals(after.mine())) {
+            part = part.withBlocker(new Blocker(RecordType.FAMILY_RECORD.name(), recordId, FAMILY_CHANGED_BY_OTHER,
+                    "family record %d was changed by %s after this version; it can't be restored".formatted(recordId,
+                            after.other() == null ? "someone else" : after.other())));
+        }
+        Preview p = personal.preview();
+        Map<Long, Long> revisions = new LinkedHashMap<>();
+        revisions.put(scope.ledgerId(), p.atRevision());
+        revisions.put(f, ledgerRow.head());
+        boolean restorable = p.restorable() && part.preview().blockers().isEmpty();
+        Preview preview = new Preview(p.kind(), p.atRevision(), p.targetRevision(), restorable, p.counts(), p.items(),
+                p.blockers(), revisions, List.of(part.preview()), null);
+        return new Plan(preview, personal.afterState(), personal.kept(), personal.changes(),
+                List.of(new Budget(family, revision, ledgerRow.head(), part)));
     }
 
     /** Whether a version's operation removes its record (DELETE or ARCHIVE). */
@@ -392,7 +480,7 @@ public class RestorePlanner {
      *        or null for one it removes (D-1314: a personal entry is checked against them)
      */
     private Plan compute(LedgerScope scope, String kind, long target, Map<Key, Target> targets, boolean single,
-            Map<Long, Map<String, Object>> familyCategories) {
+            Map<Long, Map<String, Object>> familyCategories, Map<Long, Map<String, BigDecimal>> familyDeltas) {
         long ledger = scope.ledgerId();
         List<Blocker> blockers = new ArrayList<>();
         long atRevision = jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", ledger)
@@ -518,6 +606,8 @@ public class RestorePlanner {
             }
         }
 
+        holdsMoney(scope, live, after, outcomes, familyDeltas, blockers);
+
         // The restored entries must pass the rules a save passes, against the state after the plan (D-1225 aside).
         for (Map.Entry<Key, Outcome> change : outcomes.entrySet()) {
             Key key = change.getKey();
@@ -614,6 +704,94 @@ public class RestorePlanner {
         });
         return new Plan(preview(kind, atRevision, target, outcomes, referenceCounts, blockers), toCanonical(after),
                 kept(outcomes), changes, List.of());
+    }
+
+    /**
+     * D-1384, D-1391: a restore may not leave an account archived while it holds money, as an archive through the API
+     * may not (D-366, {@link com.example.financetracker.ledger.domain.Money#roundsToZero}). The balance after the plan
+     * is the one of all its postings now, less those of the entries the plan changes or removes, plus those of the
+     * entries it restores, plus what the family part does to his payment sides on it. An account that is archived and
+     * holds money already now (legacy) doesn't block. One statement, and only when an account is archived after the plan.
+     */
+    private void holdsMoney(LedgerScope scope, EnumMap<RecordType, Map<Long, Map<String, Object>>> live,
+            EnumMap<RecordType, Map<Long, Map<String, Object>>> after, Map<Key, Outcome> outcomes,
+            Map<Long, Map<String, BigDecimal>> familyDeltas, List<Blocker> blockers) {
+        List<Long> archivedAfter = after.get(RecordType.ACCOUNT).entrySet().stream()
+                .filter(e -> Boolean.TRUE.equals(e.getValue().get("archived"))).map(Map.Entry::getKey).sorted()
+                .toList();
+        if (archivedAfter.isEmpty()) {
+            return;
+        }
+        Map<Long, Map<String, BigDecimal>> now = new HashMap<>();
+        jdbc.sql("""
+                SELECT p.account_id, p.currency, sum(p.amount) AS amount
+                FROM posting p JOIN journal_entry e ON e.id = p.entry_id
+                WHERE e.ledger_id = :l AND p.account_id IN (:ids)
+                GROUP BY p.account_id, p.currency""")
+                .param("l", scope.ledgerId()).param("ids", archivedAfter)
+                .query((r, n) -> now.computeIfAbsent(r.getLong("account_id"), k -> new TreeMap<>())
+                        .put(r.getString("currency"), r.getBigDecimal("amount")))
+                .list();
+        Map<Long, Map<String, BigDecimal>> then = new HashMap<>();
+        now.forEach((id, byCurrency) -> then.put(id, new TreeMap<>(byCurrency)));
+        outcomes.forEach((key, outcome) -> {
+            if (key.type() != RecordType.ENTRY || outcome == Outcome.UNCHANGED || outcome == Outcome.KEPT) {
+                return;
+            }
+            addPostings(then, live.get(RecordType.ENTRY).get(key.id()), true);
+            addPostings(then, after.get(RecordType.ENTRY).get(key.id()), false);
+        });
+        familyDeltas.forEach((id, byCurrency) -> byCurrency.forEach((currency, amount) ->
+                then.computeIfAbsent(id, k -> new TreeMap<>()).merge(currency, amount, BigDecimal::add)));
+        for (long id : archivedAfter) {
+            Map<String, Object> account = after.get(RecordType.ACCOUNT).get(id);
+            Map<String, BigDecimal> remaining = held(then.get(id));
+            if (remaining.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> was = live.get(RecordType.ACCOUNT).get(id);
+            if (was != null && Boolean.TRUE.equals(was.get("archived")) && !held(now.get(id)).isEmpty()) {
+                continue; // archived with money before the restore: left as it is
+            }
+            boolean asset = "ASSET".equals(account.get("type"));
+            String amounts = remaining.entrySet().stream()
+                    .map(e -> com.example.financetracker.ledger.domain.Money.normalize(asset ? e.getValue()
+                            : e.getValue().negate()).toPlainString() + " " + e.getKey())
+                    .collect(Collectors.joining(", "));
+            blockers.add(new Blocker(RecordType.ACCOUNT.name(), id, INVALID_TARGET, ("account %d (%s) would be "
+                    + "archived while it holds %s; an account is archived only once it holds nothing")
+                    .formatted(id, account.get("name"), amounts)));
+        }
+    }
+
+    private static void addPostings(Map<Long, Map<String, BigDecimal>> balances, Map<String, Object> entry,
+            boolean subtract) {
+        if (entry == null) {
+            return;
+        }
+        for (Object posting : postings(entry)) {
+            Map<?, ?> p = (Map<?, ?>) posting;
+            Long account = asLong(p.get("account"));
+            if (account == null || p.get("amount") == null) {
+                continue;
+            }
+            BigDecimal amount = asDecimal(p.get("amount"));
+            balances.computeIfAbsent(account, k -> new TreeMap<>()).merge((String) p.get("currency"),
+                    subtract ? amount.negate() : amount, BigDecimal::add);
+        }
+    }
+
+    /** The currencies whose balance doesn't round to 0 at their minor unit (D-366). */
+    private static Map<String, BigDecimal> held(Map<String, BigDecimal> balances) {
+        Map<String, BigDecimal> held = new TreeMap<>();
+        if (balances != null) {
+            balances.forEach((currency, amount) -> {
+                if (!com.example.financetracker.ledger.domain.Money.roundsToZero(amount, currency)) {
+                    held.put(currency, amount);
+                }
+            });
+        }
+        return held;
     }
 
     /** Why an account's restored type or counterparty rule breaks a posting that uses it after the plan, or null. */

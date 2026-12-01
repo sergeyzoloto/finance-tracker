@@ -951,8 +951,8 @@ Not done in part 2: the payees' History action (D-1124: no screen lists payees a
 ## 15. Book snapshots (HIST-4 family part)
 
 Status: design (2026-11-26); part a built (2026-11-26, section 15.11), part b built (2026-11-26, section
-15.12), part c built (2026-11-27, section 15.13), part d-1 built (2026-11-29, section 15.14), parts d-2, e and f not
-built. Section 10 holds the
+15.12), part c built (2026-11-27, section 15.13), part d-1 built (2026-11-29, section 15.14), part d-2 built
+(2026-12-01, section 15.15), parts e and f not built. Section 10 holds the
 decisions of HIST-0, so this part is section 15. The PM's decisions D-1290 to D-1296 are taken as given; D-1300 to
 D-1334 are the manager's and settle what the PM left open. The owner can overrule any "(manager)" decision. Line
 numbers refer to HEAD `398779c`.
@@ -1321,7 +1321,8 @@ and full where the part adds a migration or new random code (D-1204, D-1206).
   version; it can't be restored") rather than a plan with nothing to do; `GET /api/history/archived` lists ARCHIVED
   family records of the budgets he is ACTIVE in. Tests: new `FamilyVersionRestoreApiTests`; extend `HistoryReadApiTests`.
   Tier: targeted, then quick. Split in two: **d-1** the personal version restore, marks and archived list for ENTRY,
-  ACCOUNT, CATEGORY and COUNTERPARTY (built, section 15.14); **d-2** the same for FAMILY_RECORD (not built).
+  ACCOUNT, CATEGORY and COUNTERPARTY (built, section 15.14); **d-2** the same for FAMILY_RECORD (built 2026-12-01,
+  section 15.15).
 - **D-1331 (manager) e. Import round trip.** D-1323, D-1324 and 15.7's sequence. Tests: new `FamilyRestoreImportApiTests`
   (the round trip with his file, expecting REPLANNED on the re-import of the edited file and RESTAMP on the first
   file; with a partner's place; with the other member's edit in between; an archived imported record that a restore
@@ -1603,7 +1604,8 @@ Decisions:
   its earlier live versions.
 - **D-1377 (manager)** "The record view says so" = the history page (HistoryPage) gets restoreArchived: true when the
   record's latest version is ARCHIVE and its live row is gone. In d-1 both fields are for the personal record types
-  only: a family record's history JSON is unchanged (fields omitted) until d-2.
+  only: a family record's history JSON is unchanged (fields omitted) until d-2. (Lifted by part d-2, 15.15: a family
+  record's page and versions carry them too.)
 - **D-1378 (manager)** The archived list answers {content, page, size, total, totalPages}; items {type, id, seq,
   revision, at, label}; order: time descending, then version id descending; type filter one of ENTRY, ACCOUNT,
   CATEGORY, COUNTERPARTY, anything else 400 (RECORD_TYPE_UNKNOWN, or RECORD_TYPE_UNSUPPORTED for FAMILY_*); page >= 0,
@@ -1628,13 +1630,149 @@ Decisions:
 - **D-1382 (manager)** An ARCHIVE version stays marked after its record comes back (D-1236 names every ARCHIVE
   version). A snapshot restore whose target is a DELETE writes op DELETE without `restored_from`, so it marks no version.
 - **D-1383 (manager)** A request without a body is the same 400 AT_REVISION_MISSING as `{}`. FAMILY_RECORD and
-  FAMILY_CATEGORY get their 409 whatever the family switch, as the preview route does.
+  FAMILY_CATEGORY get their 409 whatever the family switch, as the preview route does. (Amended by D-1385, 15.15:
+  FAMILY_RECORD is restored since part d-2 and answers 404 with the switch off; FAMILY_CATEGORY keeps its 409.)
 
 Finding (fixed in review): `journal_entry.kind` is nullable (V2), and the history trigger versions an entry with no
 kind, but `RecordContents.loadAll` and `HistoryJobs.liveIds` skipped it (`kind NOT LIKE 'FAMILY\_%'` is NULL for a NULL
 kind), and the planner's `EntryKind.valueOf` threw on it. They now read `kind IS NULL OR kind NOT LIKE 'FAMILY\_%'`, and the
 planner treats a NULL kind as the validator does (no category type required).
 
-Finding (not changed): a version restore, like a snapshot restore, may set an account archived while it still holds
-money. D-366 refuses that on an archive through the API, but an archived account may hold money later anyway (its
-entries stay editable), so this breaks no rule the data relies on.
+Finding (not changed in d-1; changed by part d-2, D-1384 and D-1391, 15.15): a version restore, like a snapshot
+restore, may set an account archived while it still holds money. D-366 refuses that on an archive through the API, but
+an archived account may hold money later anyway (its entries stay editable), so this breaks no rule the data relies
+on. Since part d-2 every restore, version or snapshot, personal or family, is refused with an INVALID_TARGET blocker
+when it would leave an account archived and holding money that wasn't both before it.
+
+### 15.15 Part d-2 as built (2026-12-01)
+
+`POST /api/history/FAMILY_RECORD/{id}/versions/{seq}/restore-preview` and `.../restore` restore one family record to one
+of its versions, through the book restore's family code: `RestorePlanner.ofFamilyVersion` plans the personal ledger
+(no record of it changes; its own checks, the history consistency and the snapshot cap, apply) and the record's budget
+with `FamilyRestorePlanner.plan`, the chosen version as the one candidate's target; `RestoreService.restoreFamilyVersion`
+writes it in one READ COMMITTED transaction in D-1316's order (`lockLedger` of the budget, the record `FOR UPDATE`, the
+personal ledgers of all its members and his own in one ascending pass, `FamilyPostingService.lockBook`), with the stale
+check over both ledgers, the plan again under the locks, the BEFORE_RESTORE snapshot of both, the family write through
+`FamilyRestoreWriter.write` (so `FamilyRecordService.restoreRecord` and `removeForRestore`, `Payment.Restored`: no
+second write path), the personal revision, the runs, items, events and notification. The answer is the snapshot
+restore's: `{runId, revision, beforeSnapshotId, counts, families}`. The interim 409 `VERSION_RESTORE_NOT_AVAILABLE` is
+gone. `GET /api/history/archived` lists the family records too, and a family record's history carries the
+`restoreArchived` marks. No migration. As built, a version restore of one record paid from his account with its
+amount moved back runs 32 statements for the preview and 156 for the write in a budget of 10 and of 1,000
+records with acceptance off, 33 and 131 with it on (D-1402 added one each to the preview and two to the write; before it 31 and 154, 32 and 129) (`FamilyVersionRestoreStatements*ApiTests`); the archived list runs 4
+statements for 10 and for 1,000 archived records, personal and family (`ArchivedListStatementsApiTests`).
+
+Decisions given by the task:
+
+- **D-1384 (chat Claude; confirmed by Sergey)** A restore, version or snapshot, personal or family, is refused when it would
+  leave an account archived while it holds money, as an edit is (D-366). Blocker in preview and write, same style as
+  D-1380.
+- **D-1385 (manager)** Both routes for FAMILY_RECORD: the budget is found among the caller's ACTIVE budgets (as the
+  history route); otherwise 404, also with the family switch off. FAMILY_CATEGORY unchanged (409
+  `FAMILY_SNAPSHOTS_UNSUPPORTED` on both routes: the ADR defines no category version restore).
+- **D-1386 (manager)** "Versions after the chosen one" are those of the record with a higher seq than the chosen
+  version (not a higher revision, since a BASELINE takes revision - 1). All must have `actor_member` = me (a null actor
+  counts as another's, D-1354); otherwise the blocker `FAMILY_CHANGED_BY_OTHER` with D-1330's text, naming the latest
+  other actor as D-1354 does, and "someone else" when the others have no actor. The chosen version itself may be
+  anyone's. The target is the chosen version.
+- **D-1387 (manager)** The restore covers the personal ledger and that budget: `atRevisions` has both; BEFORE_RESTORE
+  is "Before restoring family record N version S" with that budget's `snapshot_ledger` row (so its undo is restoring
+  it); the personal ledger always takes its revision and a personal `restore_run` kind VERSION (parent); a family
+  `restore_run` kind VERSION (`snapshot_id` and `before_snapshot_id` null, `parent_run_id`) with the item only when the
+  budget is written; unchanged otherwise (no revision, run, event, notification for the budget).
+- **D-1388 (manager)** Restoring to a version that removes the record follows D-1309 as the family planner builds it
+  (an ARCHIVE target gives ARCHIVED and frees the import keys, a DELETE target gives DELETED; already gone: UNCHANGED).
+- **D-1389 (manager)** Events: one personal RESTORE event as D-1375 (recordType FAMILY_RECORD, label); the budget's
+  RESTORE event keeps D-1367's runId and counts and adds kind "VERSION", recordType, recordId, seq, label (label from
+  `RecordLabel` in D-1354's form "expense of 2026-09-10, 30.00 EUR"; no comment text).
+- **D-1390 (manager)** The archived list: a family record counts when its latest version is ARCHIVE and its row is
+  soft-deleted; items carry type FAMILY_RECORD and an extra `ledgerId` (personal items unchanged); one order over all
+  (time desc, then version id desc); `type=FAMILY_RECORD` filters; FAMILY_CATEGORY 400 `RECORD_TYPE_UNSUPPORTED`; with
+  the family switch off no family items and `type=FAMILY_RECORD` answers 400 `RECORD_TYPE_UNSUPPORTED`.
+  `restoreArchived` on a family history page: latest op ARCHIVE and the row soft-deleted.
+- **D-1391 (manager; confirmed by Sergey)** D-1384 applies when the state after the plan has an account archived AND holding money AND the
+  state before the restore did not have both for that account: a restore that archives an account holding money, one
+  that returns it, and one that changes entries or family payments so that an account archived at zero gets a balance
+  are refused; an account already archived with money before the restore (legacy) does not block. The balance after
+  the plan includes the personal plan's entry changes and what the family part's posting changes do on the restorer's
+  own accounts, in snapshot restores too, with a fixed number of statements.
+
+Decisions of the build (manager, numbered on):
+
+- **D-1392 (manager)** The preview of a family record's version: `kind` VERSION, `atRevision` the personal ledger's,
+  `targetRevision` the chosen version's revision (in its budget), the personal `counts` and `items` all empty (no
+  personal record changes), `atRevisions` both ledgers, `families` the one budget (its counts, items, `paymentLater`,
+  `recalculated`, blockers), no `skippedBudgets`. With D-1307 failing for the budget the plan holds no candidate and the
+  budget's blocker is HISTORY_INCONSISTENT.
+- **D-1393 (manager)** `FAMILY_CHANGED_BY_OTHER` is a blocker of the budget (`families[0].blockers`, recordType
+  FAMILY_RECORD, the record's id), first in its list; the outcome is still planned and shown, as for any blocked plan.
+  The candidate is planned as his own (`mine` true): D-1386 decides "someone else's" on its own statement.
+- **D-1394 (manager)** `FamilyRestorePlanner.plan` takes an optional record id (`only`): the candidates' shares and
+  payment links are that record's, read by id in the same two statements, so a version restore of a record with no
+  version after the chosen one (UNCHANGED, or a removal) still compares the live record with its shares. M is the chosen
+  version's revision; it is the family run's `target_revision`.
+- **D-1395 (manager; corrected after review round 1)** The family part's effect on his own accounts (D-1391) mirrors
+  `FamilyPostingService.post` with `Payment.Restored`, read in the planner's existing links statement (the line on his
+  own account, not system-owned and not a family or system account, of each of his non-system-owned PAYMENT and
+  SETTLEMENT links). Per written record, the line he holds now leaves the account; what the posting writes instead
+  comes back, decided from the target, not the live record:
+  - removed (DELETED, ARCHIVED) or going to "paid later" (`Restored(later)` posts his side on his placeholder): nothing
+    comes back;
+  - the target gives him no side (an expense's or income's payer is another member; a settlement's payer and payee
+    are others), or a side of another link type (an expense turned settlement or back: a new link, posted on his
+    placeholder), or he isn't posted on the target's date: nothing comes back (`post` deletes the link);
+  - the record's paying side (he is the payer of an expense or income, or the settlement's recorder and one of its
+    sides): posted on the same account with the plan's paying side (`Checked.side()`: D-1366 keeps it as it is, a
+    moved amount moves it, in its own currency), as `side()` does with `placed`;
+  - his other side of a settlement: posted on the same account with the amount and currency its line holds now, as
+    `side()` keeps `current` (a change of amount there is refused earlier by FAMILY_SIDE_PLACED or `wouldChange`);
+  - the direction is the target side's (out for an expense's payer and a settlement's payer, in for an income's
+    receiver and a settlement's payee: a swap of a settlement's sides turns −20 into +20), the sign the target's
+    (negative for a refund), as `lines()` writes `paid`.
+  Tested against the write: each case is blocked with the account archived and, unarchived, the same restore leaves
+  exactly the amount the blocker named (`RestoreHoldsMoneyApiTests`: payer moved away, a USD account, a comment-only
+  restore in USD with no block, a refund, a settlement's sides swapped, a settlement side moved to another member).
+- **D-1396 (manager)** The D-1384 check (`RestorePlanner.holdsMoney`) runs after the KEPT and D-1380 checks: for each
+  account archived after the plan, one statement reads the balances per currency of those accounts (only when there is
+  one; no statement otherwise, so the counts of existing statement tests are unchanged), then in memory: minus the live
+  postings of each changed entry, plus its postings after the plan, plus D-1395's deltas; "holds money" is
+  `Money.roundsToZero` (moved from `AccountService`, which now calls it). Message: "account N (<name>) would be archived
+  while it holds 10.00 EUR; an account is archived only once it holds nothing", amounts as the screens show the balance
+  (rule 4's sign) and `Money.normalize`, currencies in code order joined with ", ". recordType ACCOUNT, reason
+  INVALID_TARGET.
+- **D-1397 (manager)** The personal run's `counts` are the personal outcomes plus `family` {ledger id: the budget's
+  counts} when the budget is written, as a book restore's. The request body is `{"atRevisions": {...}}` (and
+  `atRevision`, accepted as D-1362 says); for a personal record the version route still reads `atRevision` only (D-1371).
+- **D-1398 (manager)** The archived list's family part is read in the same two statements as the personal part
+  (`ledger_id IN` the caller's ACTIVE budgets, read once by `LedgerAccess.families`), so the count is 4 whatever the
+  number of records or budgets. A family record with an ARCHIVE latest version and no live row counts (soft-deleted, the
+  only way a family row goes). The `RECORD_TYPE_UNSUPPORTED` text names family records only with the switch on.
+- **D-1399 (manager)** A member who left the budget is no longer ACTIVE: both routes, the history and his archived
+  list's family part answer as for a stranger (404, nothing listed). His BEFORE_RESTORE snapshots keep their
+  `snapshot_ledger` rows (D-1303 skips that budget at their restore).
+- **D-1400 (manager)** `RestoreService.restoreVersion` and `restoreFamilyVersion` throw an `IllegalStateException`
+  with a message when the plan holds no change for the record (4c), never assuming it.
+- **D-1402 (manager, review round 1)** The budget is found before the transaction (`HistoryController.budgetOf`);
+  leaving a budget need not move its revision, so the write re-reads his membership under the locks and answers 409
+  `RESTORE_STALE` if he is no longer ACTIVE there (as D-1369 for a book restore); the preview's plan re-reads it in its
+  own snapshot and answers 404, as for a stranger. One statement more in each.
+- **D-1403 (manager, review round 1)** Fixed a 500 of part b: the planner's paying member of a settlement whose
+  recorder is neither side (only a version can hold such a target) unboxed a null; it is now no paying member, as meant.
+- **D-1404 (manager, review round 1)** A version blocked by `FAMILY_CHANGED_BY_OTHER` is planned without the family
+  part's effect on his accounts (its writes never happen), so D-1384 can't add a blocker about them.
+- **D-1401 (manager)** `EntryMatchService` reads an entry with no kind (NULL) as a personal entry: `(e.kind IS NULL OR
+  e.kind NOT LIKE 'FAMILY\_%')` and `e.kind IS DISTINCT FROM 'SHARED_EXPENSE'` (switch on); no other clause of that
+  query compared the kind.
+
+Notes:
+
+- D-1384 changed one existing expectation: `RestorePreviewApiTests.aReturnedEntryWhoseAccountWasArchivedIsBlocked`
+  returns an entry onto an account archived at 0, which would then hold -5.00, so its preview has INVALID_TARGET (the
+  account) before REFERENCE_MISSING. `RestoreStateRandomTests` and `SnapshotStateRandomTests` at scale 0.1 needed no
+  change.
+- Other changed tests: `RestoreVersionApiTests` and `RestorePreviewApiTests` expected 409 for FAMILY_RECORD (now 404 for
+  a record outside his budgets, D-1385); `RestoreVersionApiTests` expected 400 for `type=FAMILY_RECORD` in the archived
+  list (now listed, D-1390; FAMILY_CATEGORY is the 400); `HistoryReadApiTests` expected no `restoreArchived` on a family
+  history (D-1377 lifted).
+- The production pre-check of entries with no kind, and what the baseline job does with them, is in
+  `deploy/RUNBOOK.md`, "Read-only pre-checks for the next deploy (HIST-4 part d-2)".

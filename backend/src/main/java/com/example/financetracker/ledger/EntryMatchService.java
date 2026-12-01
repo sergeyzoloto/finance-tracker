@@ -107,11 +107,12 @@ public class EntryMatchService {
         sql.append(")");
 
         StringBuilder where = new StringBuilder(" WHERE e.ledger_id = :ledgerId AND (f.entry_id IS NOT NULL OR (")
-                .append("e.kind NOT LIKE 'FAMILY\\_%' AND cp.category_id IS NOT NULL")
+                .append("(e.kind IS NULL OR e.kind NOT LIKE 'FAMILY\\_%') AND cp.category_id IS NOT NULL")
                 .append(" AND NOT EXISTS (SELECT FROM family_entry_link x WHERE x.entry_id = e.id)");
         if (familyOn) {
-            // H4: a new entry can't be an old shared expense while family budgets are on.
-            where.append(" AND e.kind <> '").append(EntryKind.SHARED_EXPENSE.name()).append("'");
+            // H4: a new entry can't be an old shared expense while family budgets are on; an entry with no kind (NULL,
+            // journal_entry.kind is nullable) is no shared expense and stays.
+            where.append(" AND e.kind IS DISTINCT FROM '").append(EntryKind.SHARED_EXPENSE.name()).append("'");
         }
         where.append("))");
         words(where, params, "payee", filter.payeeWords(), "payee.name");

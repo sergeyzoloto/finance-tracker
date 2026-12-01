@@ -7,7 +7,7 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
- * A short label of a personal record from its content, for the list of archived records and a version restore's
+ * A short label of a personal or family record from its content, for the list of archived records and a version restore's
  * activity event (HIST-4 part d-1, D-1374): never a memo or a comment. An entry is "entry of 2026-09-10, 30.00 EUR" (the
  * sum of its positive posting amounts per currency, currencies in code order joined with " + ", at least two decimals,
  * no stored digit rounded away); an account, category or counterparty is its type and its name.
@@ -27,8 +27,27 @@ public final class RecordLabel {
             case ACCOUNT -> "account " + content.get("name");
             case CATEGORY -> "category " + content.get("name");
             case COUNTERPARTY -> "counterparty " + content.get("name");
+            case FAMILY_RECORD -> familyRecord(content);
             default -> null;
         };
+    }
+
+    /** D-1354's form, "expense of 2026-09-10, 30.00 EUR": the stored amount at the currency's minor unit, no comment. */
+    private static String familyRecord(Map<String, Object> content) {
+        String noun = switch (String.valueOf(content.get("type"))) {
+            case "INCOME" -> "income";
+            case "SETTLEMENT" -> "settlement";
+            default -> "expense";
+        };
+        String label = noun + " of " + content.get("date");
+        Object amount = content.get("amount");
+        Object currency = content.get("currency");
+        if (amount == null || currency == null) {
+            return label;
+        }
+        int digits = Math.max(java.util.Currency.getInstance(currency.toString()).getDefaultFractionDigits(), 0);
+        return label + ", " + new BigDecimal(amount.toString()).setScale(digits, java.math.RoundingMode.HALF_UP)
+                .toPlainString() + " " + currency;
     }
 
     private static String entry(Map<String, Object> content) {

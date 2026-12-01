@@ -236,8 +236,16 @@ public class SnapshotService {
      * {@code snapshot_ledger} row), named as given, cut to 80 characters.
      */
     long createBeforeVersionRestore(LedgerScope scope, String fullName, long revision) {
+        return createBeforeVersionRestore(scope, fullName, revision, Map.of());
+    }
+
+    /**
+     * As {@link #createBeforeVersionRestore(LedgerScope, String, long)}, with one snapshot_ledger row per budget given
+     * (a family record's version restore, D-1387: its budget at the revision read under the locks).
+     */
+    long createBeforeVersionRestore(LedgerScope scope, String fullName, long revision, Map<LedgerScope, Long> families) {
         String name = fullName.length() > NAME_MAX ? fullName.substring(0, NAME_MAX) : fullName;
-        return insert(scope, name, KIND_BEFORE_RESTORE, revision, Map.of());
+        return insert(scope, name, KIND_BEFORE_RESTORE, revision, families);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

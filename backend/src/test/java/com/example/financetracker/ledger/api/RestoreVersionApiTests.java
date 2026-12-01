@@ -375,8 +375,8 @@ class RestoreVersionApiTests extends FamilyApiTest {
         assertThat(restoreAt(other, "ENTRY", id, 1, revision(ledgerOf(other)))).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(restoreAt(other, "ENTRY", id, 1, -5)).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(post(other, path("ENTRY", id, 1) + "/restore", "{}")).hasStatus(HttpStatus.NOT_FOUND);
-        assertThat(body(restoreAt(user, "FAMILY_RECORD", id, 1, 0), HttpStatus.CONFLICT).get("code").asText())
-                .isEqualTo("VERSION_RESTORE_NOT_AVAILABLE");
+        // Part d-2 (D-1385): a family record not in one of his budgets answers as missing.
+        assertThat(restoreAt(user, "FAMILY_RECORD", id, 1, 0)).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(body(restoreAt(user, "FAMILY_CATEGORY", id, 1, 0), HttpStatus.CONFLICT).get("code").asText())
                 .isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
         assertThat(body(restoreAt(user, "WIDGET", id, 1, 0), HttpStatus.BAD_REQUEST).get("code").asText())
@@ -663,7 +663,9 @@ class RestoreVersionApiTests extends FamilyApiTest {
         assertThat(archivedItems(archived(user, "?type=COUNTERPARTY"))).containsExactly(
                 "COUNTERPARTY " + shop + " counterparty Shop");
 
-        assertThat(body(get(user, "/api/history/archived?type=FAMILY_RECORD"), HttpStatus.BAD_REQUEST).get("code")
+        // Part d-2 (D-1390): family records are listed too (none here); a family category is refused.
+        assertThat(archivedItems(archived(user, "?type=FAMILY_RECORD"))).isEmpty();
+        assertThat(body(get(user, "/api/history/archived?type=FAMILY_CATEGORY"), HttpStatus.BAD_REQUEST).get("code")
                 .asText()).isEqualTo("RECORD_TYPE_UNSUPPORTED");
         assertThat(body(get(user, "/api/history/archived?type=WIDGET"), HttpStatus.BAD_REQUEST).get("code").asText())
                 .isEqualTo("RECORD_TYPE_UNKNOWN");

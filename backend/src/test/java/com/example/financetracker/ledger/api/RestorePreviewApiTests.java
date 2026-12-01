@@ -276,7 +276,8 @@ class RestorePreviewApiTests extends FamilyApiTest {
 
         JsonNode preview = versionPreview(alice, "ENTRY", id, 1);
 
-        assertThat(reasons(preview)).containsExactly("REFERENCE_MISSING");
+        // D-1384, D-1391 (part d-2): the entry would also give the account, archived at 0, a balance of -5.00.
+        assertThat(reasons(preview)).containsExactly("INVALID_TARGET", "REFERENCE_MISSING");
         assertThat(preview.get("blockers").get(0).get("recordType").asText()).isEqualTo("ACCOUNT");
         assertThat(preview.get("blockers").get(0).get("recordId").asLong()).isEqualTo(account);
         assertThat(preview.get("restorable").asBoolean()).isFalse();
@@ -357,7 +358,10 @@ class RestorePreviewApiTests extends FamilyApiTest {
                 .hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(code(post(alice, uri + "/snapshots/" + snapshot + "/restore-preview", "{}"),
                 HttpStatus.CONFLICT)).isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
-        assertThat(code(post(alice, "/api/history/FAMILY_RECORD/1/versions/1/restore-preview", "{}"),
+        // Part d-2 (D-1385): a family record not in one of his budgets answers as missing; a family category has none.
+        assertThat(post(alice, "/api/history/FAMILY_RECORD/1/versions/1/restore-preview", "{}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(code(post(alice, "/api/history/FAMILY_CATEGORY/1/versions/1/restore-preview", "{}"),
                 HttpStatus.CONFLICT)).isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
         assertThat(post(newUser(), uri + "/snapshots/" + snapshot + "/restore-preview", "{}"))
                 .hasStatus(HttpStatus.NOT_FOUND);

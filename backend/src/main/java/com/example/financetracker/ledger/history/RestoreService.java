@@ -13,6 +13,7 @@ import com.example.financetracker.ledger.InvalidRequestException;
 import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.access.LedgerType;
+import com.example.financetracker.ledger.family.FamilyRestorePlanner;
 import com.example.financetracker.ledger.family.FamilyRestoreWriter;
 import com.example.financetracker.ledger.family.posting.FamilyPostingService;
 import com.example.financetracker.ledger.history.HistoryService.RestoreWrite;
@@ -297,6 +298,11 @@ public class RestoreService {
             throw new BlockedException(plan.preview());
         }
         Change change = plan.changes().get(type).get(recordId);
+        if (change == null) {
+            // The plan of a version restore always holds its one record (4c of part d-2): never assume it.
+            throw new IllegalStateException("The plan of version " + seq + " of " + type + " " + recordId
+                    + " holds no change for that record");
+        }
         // The label from the content the restore writes, else from the record's last content (D-1375).
         Map<String, Object> labelled = change.content() != null ? change.content() : lastContent(scope, type, recordId);
         String label = RecordLabel.of(type, labelled);
@@ -328,6 +334,138 @@ public class RestoreService {
         details.put("counts", plan.preview().counts());
         activity.log(scope.userId(), null, EVENT, type.name(), recordId, taken, details);
         return new Result(run, taken, before, plan.preview().counts(), null);
+    }
+
+    /**
+     * Restores one family record to its version {@code seq} (HIST-4 part d-2, D-1330, D-1385 to D-1389): the personal
+     * ledger and the record's budget in one READ COMMITTED transaction, in D-1316's order (the budget's row, the record
+     * FOR UPDATE, the personal ledgers of all its members and his own in one ascending pass), the stale check over both
+     * ledgers (D-1362), the plan of {@link RestorePlanner#ofFamilyVersion} again under the locks (422 for a blocker),
+     * the BEFORE_RESTORE snapshot of both, the family write through {@link FamilyRestoreWriter} (no second write path),
+     * the personal revision, the runs (personal VERSION run, and a family VERSION run with its item when the budget is
+     * written), the RESTORE events and the notifications.
+     *
+     * @param family the record's budget, as the restorer
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result restoreFamilyVersion(LedgerScope scope, LedgerScope family, long recordId, int seq, Long atRevision,
+            Map<Long, Long> atRevisions) {
+        if (scope.type() != LedgerType.PERSONAL || family.type() != LedgerType.SHARED) {
+            throw new IllegalArgumentException("a family version restore takes the personal ledger and a budget");
+        }
+        long ledger = scope.ledgerId();
+        long f = family.ledgerId();
+        boolean exists = jdbc.sql("""
+                SELECT EXISTS (SELECT FROM record_version
+                               WHERE ledger_id = :f AND record_type = 'FAMILY_RECORD' AND record_id = :id
+                                 AND seq = :seq)""")
+                .param("f", f).param("id", recordId).param("seq", seq).query(Boolean.class).single();
+        if (!exists) {
+            throw new NotFoundException("Version " + seq + " of family record " + recordId + " not found");
+        }
+        if (atRevision == null && atRevisions == null) {
+            throw new InvalidRequestException("Send atRevisions from the preview", "AT_REVISION_MISSING");
+        }
+
+        // The locks (D-1316, D-1234): the budget's row, the record, every personal ledger concerned ascending.
+        history.lockLedger(f);
+        jdbc.sql("SELECT id FROM family_record WHERE ledger_id = :f AND id = :id FOR UPDATE")
+                .param("f", f).param("id", recordId).query(Long.class).list();
+        posting.lockBook(scope, List.of(family));
+        // D-1402: the budget was found before the transaction; under the locks he must still be an ACTIVE member there
+        // (leaving need not move the budget's revision), else the restore is stale as D-1369 says.
+        boolean active = jdbc.sql("""
+                SELECT EXISTS (SELECT FROM ledger_member WHERE id = :m AND ledger_id = :f AND status = 'ACTIVE')""")
+                .param("m", family.memberId()).param("f", f).query(Boolean.class).single();
+        if (!active) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
+        }
+
+        Map<Long, Long> now = new LinkedHashMap<>();
+        now.put(ledger, revisionOf(scope));
+        now.put(f, revisionOf(family));
+        if (atRevisions == null) {
+            // His personal revision alone can't say whether the budget moved (D-1362).
+            throw new ConflictException("Preview the restore again and send its atRevisions", STALE);
+        }
+        if (!atRevisions.equals(now)) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
+        }
+        RestorePlanner.Plan plan = planner.ofFamilyVersion(scope, family, recordId, seq);
+        if (!plan.preview().restorable()) {
+            throw new BlockedException(plan.preview());
+        }
+        RestorePlanner.Budget budget = plan.budgets().getFirst();
+        FamilyRestorePlanner.Change change = budget.plan().changes().get(RecordType.FAMILY_RECORD).get(recordId);
+        if (change == null) {
+            throw new IllegalStateException("The plan of version " + seq + " of family record " + recordId
+                    + " holds no change for that record");
+        }
+        Map<String, Object> labelled = change.content() != null ? change.content()
+                : lastContent(family, RecordType.FAMILY_RECORD, recordId);
+        String label = RecordLabel.of(RecordType.FAMILY_RECORD, labelled);
+
+        long before = snapshots.createBeforeVersionRestore(scope, "Before restoring family record " + recordId
+                + " version " + seq, now.get(ledger), Map.of(family, now.get(f)));
+        List<FamilyRestoreWriter.Written> done;
+        List<Item> items = new ArrayList<>();
+        long taken;
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.RESTORE, scope.userId())) {
+            done = families.write(family, budget.plan(), hook);
+            taken = history.takeRevision(ledger);
+            apply(scope, plan.changes(), items);
+        }
+
+        Map<String, Integer> familyCounts = budget.plan().preview().counts();
+        Map<String, Object> runCounts = new LinkedHashMap<>(plan.preview().counts());
+        if (!done.isEmpty()) {
+            runCounts.put("family", Map.of(String.valueOf(f), familyCounts));
+        }
+        long run = jdbc.sql("""
+                INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
+                                         actor_member, counts)
+                VALUES (:l, 'VERSION', NULL, :target, :r, :before, :member, CAST(:counts AS jsonb)) RETURNING id""")
+                .param("l", ledger).param("target", plan.preview().targetRevision()).param("r", taken)
+                .param("before", before).param("member", scope.memberId()).param("counts", json(runCounts))
+                .query(Long.class).single();
+        insertItems(scope, run, items);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("kind", "VERSION");
+        details.put("runId", run);
+        details.put("beforeSnapshotId", before);
+        details.put("recordType", RecordType.FAMILY_RECORD.name());
+        details.put("recordId", recordId);
+        details.put("seq", seq);
+        details.put("label", label);
+        details.put("counts", plan.preview().counts());
+        activity.log(scope.userId(), null, EVENT, RecordType.FAMILY_RECORD.name(), recordId, taken, details);
+
+        List<FamilyResult> results = new ArrayList<>();
+        if (!done.isEmpty()) {
+            long revision = history.revisionTaken(f).orElseThrow();
+            long familyRun = jdbc.sql("""
+                    INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision,
+                                             before_snapshot_id, actor_member, counts, parent_run_id)
+                    VALUES (:l, 'VERSION', NULL, :target, :r, NULL, :member, CAST(:counts AS jsonb), :parent)
+                    RETURNING id""")
+                    .param("l", f).param("target", budget.m()).param("r", revision)
+                    .param("member", family.memberId()).param("counts", json(new LinkedHashMap<>(familyCounts)))
+                    .param("parent", run).query(Long.class).single();
+            insertItems(family, familyRun, done.stream()
+                    .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("runId", familyRun);
+            event.put("counts", familyCounts);
+            event.put("kind", "VERSION");
+            event.put("recordType", RecordType.FAMILY_RECORD.name());
+            event.put("recordId", recordId);
+            event.put("seq", seq);
+            event.put("label", label);
+            activity.log(scope.userId(), f, EVENT, null, null, revision, event);
+            notifications.familyRestored(f, family.memberId(), revision, done.size());
+            results.add(new FamilyResult(f, familyRun, revision, familyCounts));
+        }
+        return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
     }
 
     /** The content of the record's latest version (a removal keeps the last live content), or null. */

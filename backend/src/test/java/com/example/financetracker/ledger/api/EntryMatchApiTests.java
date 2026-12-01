@@ -335,4 +335,16 @@ class EntryMatchApiTests extends FamilyApiTest {
                     .as(criterion[0]).isZero();
         }
     }
+
+    /**
+     * HIST-4 part d-2 (4a): an entry with no kind (journal_entry.kind is nullable) is a personal entry like any other;
+     * {@code kind NOT LIKE 'FAMILY_%'} and {@code kind <> 'SHARED_EXPENSE'} used to drop it, as NULL isn't true.
+     */
+    @Test
+    void anEntryWithNoKindMatches() throws IOException {
+        long kindless = amountOnly(alice, "2026-09-03", "47.11", "EUR");
+        rawSql("UPDATE journal_entry SET kind = NULL WHERE id = ?", kindless);
+
+        assertThat(ids(alice, "type", "EXPENSE", "amount", "47.11", "currency", "EUR")).containsExactly(kindless);
+    }
 }

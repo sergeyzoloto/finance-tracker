@@ -268,6 +268,31 @@ class DataIsolationApiTests extends LedgerApiTest {
         ok(post(alice, "/api/snapshots/" + herSnapshot + "/restore", "{\"atRevisions\": " + revisions + "}"));
         assertThat(ok(get(alice, "/api/history/archived")).get("total").asLong()).isPositive();
         assertThat(bobReads("/api/history/archived").get("content")).isEmpty();
+        // HIST-4 part d-2: a family record of her budget, archived by her restore: her version restore's preview and
+        // write answer Bob 404 and write nothing, and her list holds it while his doesn't.
+        long herMember = jdbc.sql("SELECT id FROM ledger_member WHERE ledger_id = ? AND user_sub = ?").param(family)
+                .param(alice).query(Long.class).single();
+        long food = body(post(alice, "/api/family-ledgers/" + family + "/categories", """
+                {"code": "FOOD", "name": "Food", "type": "EXPENSE"}"""), HttpStatus.CREATED).get("id").asLong();
+        long record = body(post(alice, "/api/family-ledgers/" + family + "/records", """
+                {"date": "%s", "categoryId": %d, "amount": "10", "payerMemberId": %d, "paymentAccountId": %d}"""
+                .formatted(jdbc.sql("SELECT start_date FROM ledger WHERE id = ?").param(family)
+                        .query(java.time.LocalDate.class).single(), food, herMember, accountId(alice, "CASH"))),
+                HttpStatus.CREATED).get("id").asLong();
+        JsonNode bookRevisions = ok(post(alice, "/api/snapshots/" + herSnapshot + "/restore-preview", "{}"))
+                .get("atRevisions");
+        ok(post(alice, "/api/snapshots/" + herSnapshot + "/restore", "{\"atRevisions\": " + bookRevisions + "}"));
+        long familyVersions = jdbc.sql("SELECT count(*) FROM record_version WHERE record_type = 'FAMILY_RECORD' "
+                + "AND record_id = ?").param(record).query(Long.class).single();
+        assertThat(bobsRequest(HttpMethod.POST, "/api/history/FAMILY_RECORD/" + record + "/versions/1/restore-preview",
+                "{}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(bobsRequest(HttpMethod.POST, "/api/history/FAMILY_RECORD/" + record + "/versions/1/restore",
+                "{\"atRevisions\": {}}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.sql("SELECT count(*) FROM record_version WHERE record_type = 'FAMILY_RECORD' "
+                + "AND record_id = ?").param(record).query(Long.class).single()).isEqualTo(familyVersions);
+        assertThat(ok(get(alice, "/api/history/archived?type=FAMILY_RECORD")).findValues("id").stream()
+                .map(JsonNode::asLong).toList()).contains(record);
+        assertThat(bobReads("/api/history/archived?type=FAMILY_RECORD").get("content")).isEmpty();
     }
 
     /** D-239: Bob's export (D4a) is his own rows, the same before and after Alice writes hers, and none of hers. */

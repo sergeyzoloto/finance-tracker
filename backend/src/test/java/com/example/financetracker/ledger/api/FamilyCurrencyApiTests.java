@@ -3,6 +3,7 @@ package com.example.financetracker.ledger.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.util.List;
 
 import com.example.financetracker.Answers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -206,6 +207,52 @@ class FamilyCurrencyApiTests extends FamilyApiTest {
                  "paymentLater": true}""".formatted(dad, mum)));
         assertThat(money(dollars) + ", " + own(dollars)).isEqualTo("20.00 USD, 20.00 USD");
         assertThat(own(ok(get(alice, uri + "/records/" + dollars.get("id").asLong())))).isEqualTo("20.00 USD");
+    }
+
+    /**
+     * The restore planner's money check (D-1384, D-1395) takes a member's account and amount from the first line, by
+     * {@code line_no}, on an account of their own in their side's entry. The posting writer puts that account on line 0,
+     * ahead of FX_EXCHANGE and the debt account, and no other line is on one: for both sides of a settlement, in the
+     * record's currency and in another, and again after the side moves to another account.
+     */
+    @Test
+    void theMembersOwnAccountIsTheFirstLineOfTheirSide() throws IOException {
+        JsonNode settled = created(post(alice, uri + "/settlements", """
+                {"date": "2026-09-10", "amount": "50.00", "payerMemberId": %d, "payeeMemberId": %d,
+                 "paymentAccountId": %d, "accountAmount": "56.00"}""".formatted(mum, dad, usdCard)));
+        long id = settled.get("id").asLong();
+        String path = uri + "/records/" + id;
+        ok(patch(bob, path + "?version=0", """
+                {"paymentAccountId": %d, "accountAmount": "5000"}""".formatted(rubAccount)));
+        assertThat(ownSideLines(id)).containsExactly(
+                "SETTLEMENT 0:%d:-56.00:USD 1:system:56.00:USD 2:system:-50.00:EUR 3:debt:50.00:EUR"
+                        .formatted(usdCard),
+                "SETTLEMENT 0:%d:5000.00:RUB 1:system:-5000.00:RUB 2:system:50.00:EUR 3:debt:-50.00:EUR"
+                        .formatted(rubAccount));
+
+        long cash = accountId(bob, "CASH");
+        ok(patch(bob, path + "?version=0", """
+                {"paymentAccountId": %d}""".formatted(cash)));
+        assertThat(ownSideLines(id)).contains("SETTLEMENT 0:%d:50.00:EUR 1:debt:-50.00:EUR".formatted(cash));
+    }
+
+    /**
+     * The lines, as "line_no:account:amount:currency", of the record's entries on a member's own account, by member; an
+     * account of the member's own by its id, the others as "system" or "debt".
+     */
+    private List<String> ownSideLines(long recordId) {
+        return jdbc.sql("""
+                SELECT l.link_type || ' ' || string_agg(concat_ws(':', p.line_no,
+                           CASE WHEN a.family_ledger_id IS NOT NULL THEN 'debt' WHEN a.is_system THEN 'system'
+                                ELSE a.id::text END,
+                           round(p.amount, 2), p.currency), ' ' ORDER BY p.line_no)
+                FROM family_entry_link l
+                JOIN posting p ON p.entry_id = l.entry_id
+                JOIN account a ON a.id = p.account_id
+                WHERE l.record_id = ? AND l.link_type IN ('PAYMENT', 'SETTLEMENT') AND NOT l.system_owned
+                  AND l.detached_at IS NULL
+                GROUP BY l.id, l.member_id, l.link_type ORDER BY l.member_id""").param(recordId).query(String.class)
+                .list();
     }
 
     /**

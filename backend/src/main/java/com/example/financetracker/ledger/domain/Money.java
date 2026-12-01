@@ -1,6 +1,8 @@
 package com.example.financetracker.ledger.domain;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Currency;
 
 public final class Money {
 
@@ -14,6 +16,16 @@ public final class Money {
     public static BigDecimal normalize(BigDecimal amount) {
         BigDecimal stripped = amount.stripTrailingZeros();
         return stripped.scale() < 2 ? stripped.setScale(2) : stripped;
+    }
+
+    /**
+     * Whether an amount is nothing in its currency (D-366): it rounds HALF_UP to 0 at the currency's minor unit, so that
+     * RUB 0.004 left by the import's four decimals counts as nothing. Shared by an account's archive and a restore's
+     * check (D-1384).
+     */
+    public static boolean roundsToZero(BigDecimal amount, String currency) {
+        int digits = Math.max(Currency.getInstance(currency).getDefaultFractionDigits(), 0);
+        return amount.setScale(digits, RoundingMode.HALF_UP).signum() == 0;
     }
 
     static String format(BigDecimal amount) {

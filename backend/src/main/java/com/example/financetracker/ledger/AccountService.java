@@ -1,9 +1,7 @@
 package com.example.financetracker.ledger;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
-import java.util.Currency;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -137,8 +135,7 @@ public class AccountService {
 
     /** Whether an amount is nothing in its currency: it rounds HALF_UP to 0 at the currency's minor unit. */
     static boolean roundsToZero(BigDecimal amount, String currency) {
-        int digits = Math.max(Currency.getInstance(currency).getDefaultFractionDigits(), 0);
-        return amount.setScale(digits, RoundingMode.HALF_UP).signum() == 0;
+        return Money.roundsToZero(amount, currency);
     }
 
     /** When an object is archived after a change of its archived flag; an archived object keeps its time. */

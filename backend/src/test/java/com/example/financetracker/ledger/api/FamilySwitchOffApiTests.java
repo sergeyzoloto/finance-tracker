@@ -451,4 +451,32 @@ class FamilySwitchOffApiTests extends LedgerApiTest {
         assertThat(ok(get(user, "/api/entries/matches?type=EXPENSE&accountId=" + cash)).get("totalElements")
                 .asLong()).isEqualTo(2);
     }
+
+    /** HIST-4 part d-2 (4a): with family budgets off an entry with no kind matches too (not dropped as NULL). */
+    @Test
+    void anEntryWithNoKindMatchesWithTheSwitchOff() throws IOException {
+        long kindless = newEntry(user, """
+                {"kind": "EXPENSE", "entryDate": "2026-09-03", "memo": "no kind", "accountId": %d, "currency": "EUR",
+                 "amount": "47.13", "categoryId": %d}""".formatted(accountId(user, "CASH"),
+                categoryId(user, "GROCERIES"))).get("id").asLong();
+        rawSql("UPDATE journal_entry SET kind = NULL WHERE id = ?", kindless);
+
+        JsonNode answer = ok(get(user, "/api/entries/matches?type=EXPENSE&amount=47.13&currency=EUR"));
+        List<Long> ids = new ArrayList<>();
+        answer.get("content").forEach(item -> ids.add(item.get("entry").get("id").asLong()));
+        assertThat(ids).containsExactly(kindless);
+    }
+
+    /** HIST-4 part d-2 (D-1385, D-1390): family records have no version restore and no archived list with the switch off. */
+    @Test
+    void familyRecordRestoresAnswer404AndTheArchivedListHasNoFamilyType() throws IOException {
+        assertThat(post(user, "/api/history/FAMILY_RECORD/1/versions/1/restore-preview", "{}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(post(user, "/api/history/FAMILY_RECORD/1/versions/1/restore", "{\"atRevisions\": {}}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(body(get(user, "/api/history/archived?type=FAMILY_RECORD"), HttpStatus.BAD_REQUEST).get("code")
+                .asText()).isEqualTo("RECORD_TYPE_UNSUPPORTED");
+        ok(get(user, "/api/history/archived")).get("content")
+                .forEach(item -> assertThat(item.has("ledgerId")).isFalse());
+    }
 }

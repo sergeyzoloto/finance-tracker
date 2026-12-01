@@ -33,8 +33,8 @@ public class RecordHistory {
     /**
      * A page of a record's versions; {@code total} counts them all.
      *
-     * @param restoreArchived a personal record's: whether a restore removed it (its latest version is ARCHIVE and its
-     *        live row is gone, D-1236, D-1377); null, and left out, for a family record
+     * @param restoreArchived whether a restore removed it (its latest version is ARCHIVE and its live row is gone, or
+     *        for a family record soft-deleted; D-1236, D-1377, D-1390)
      */
     public record HistoryPage(List<VersionView> content, int page, int size, long total, int totalPages,
             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean restoreArchived) {
@@ -46,9 +46,10 @@ public class RecordHistory {
 
     /**
      * A record a restore removed: its ARCHIVE version's seq, revision and time, and a short label of its last live
-     * content (D-1374).
+     * content (D-1374); a family record's also names its budget (D-1390), null and left out for a personal one.
      */
-    public record ArchivedRecord(String type, long id, int seq, long revision, Instant at, String label) {
+    public record ArchivedRecord(String type, long id, int seq, long revision, Instant at, String label,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long ledgerId) {
     }
 
     /**
@@ -57,8 +58,7 @@ public class RecordHistory {
      * @param op BASELINE, CREATE, UPDATE, DELETE, ARCHIVE or RESTORE
      * @param cause why it was written, such as EDIT or IMPORT
      * @param changes what differs from the version before it
-     * @param restoreArchived a personal record's: whether a restore set this version aside (D-1236); null, and left
-     *        out, for a family record
+     * @param restoreArchived whether a restore set this version aside (D-1236; family records too since part d-2)
      */
     public record VersionView(int seq, long revision, String op, Instant at, String cause, Actor actor,
             List<?> changes, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean restoreArchived) {
@@ -111,11 +111,17 @@ public class RecordHistory {
     public HistoryPage personal(LedgerScope scope, RecordType type, long recordId, int page, int size) {
         HistoryPage versions = page(scope, type, recordId, page, size, row -> fieldChanges(row.before(), row.after()),
                 true);
+        return withArchived(scope, type, recordId, versions);
+    }
+
+    /** The page with its restoreArchived mark: the latest version is ARCHIVE and the live row is gone (D-1377, D-1390). */
+    private HistoryPage withArchived(LedgerScope scope, RecordType type, long recordId, HistoryPage versions) {
         boolean archived = jdbc.sql("""
-                SELECT v.op = 'ARCHIVE' AND NOT EXISTS (SELECT FROM %s t WHERE t.ledger_id = :l AND t.id = :id)
+                SELECT v.op = 'ARCHIVE' AND NOT EXISTS (SELECT FROM %s t WHERE t.ledger_id = :l AND t.id = :id%s)
                 FROM record_version v
                 WHERE v.ledger_id = :l AND v.record_type = :type AND v.record_id = :id
-                ORDER BY v.seq DESC LIMIT 1""".formatted(table(type)))
+                ORDER BY v.seq DESC LIMIT 1""".formatted(table(type),
+                        type == RecordType.FAMILY_RECORD ? " AND t.deleted_at IS NULL" : ""))
                 .param("l", scope.ledgerId()).param("type", type.name()).param("id", recordId)
                 .query(Boolean.class).single();
         return new HistoryPage(versions.content(), versions.page(), versions.size(), versions.total(),
@@ -132,39 +138,54 @@ public class RecordHistory {
             case ACCOUNT -> "account";
             case CATEGORY -> "category";
             case COUNTERPARTY -> "counterparty";
+            case FAMILY_RECORD -> "family_record";
             default -> throw new IllegalArgumentException(type.name());
         };
     }
 
     /**
-     * The personal records a restore removed (D-1238, D-1378): the latest version is ARCHIVE and the live row is gone,
-     * newest first (time, then version id), optionally of one type. Two statements, whatever the ledger's size.
+     * The records a restore removed (D-1238, D-1378, D-1390): a personal record whose latest version is ARCHIVE and
+     * whose live row is gone, and a family record of one of {@code families} whose latest version is ARCHIVE and whose
+     * row is soft-deleted; newest first (time, then version id), optionally of some types. Two statements, whatever
+     * the number of records or budgets.
+     *
+     * @param types the personal types listed (may be empty)
+     * @param families the budgets whose family records are listed, as the caller (his ACTIVE ones); empty for none
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ArchivedPage archived(LedgerScope scope, List<RecordType> types, int page, int size) {
+    public ArchivedPage archived(LedgerScope scope, List<RecordType> types, List<LedgerScope> families, int page,
+            int size) {
         String archived = """
-                FROM (SELECT DISTINCT ON (record_type, record_id) id, record_type, record_id, seq, revision, at, op,
-                             content::text AS content
+                FROM (SELECT DISTINCT ON (ledger_id, record_type, record_id) id, ledger_id, record_type, record_id,
+                             seq, revision, at, op, content::text AS content
                       FROM record_version
-                      WHERE ledger_id = :l AND record_type IN (:types)
-                      ORDER BY record_type, record_id, seq DESC) v
+                      WHERE (ledger_id = :l AND record_type IN (:types))
+                         OR (ledger_id IN (:fs) AND record_type = 'FAMILY_RECORD')
+                      ORDER BY ledger_id, record_type, record_id, seq DESC) v
                 WHERE v.op = 'ARCHIVE'
-                  AND NOT CASE v.record_type %s ELSE FALSE END
+                  AND NOT CASE v.record_type %s
+                          WHEN 'FAMILY_RECORD' THEN EXISTS (SELECT FROM family_record t WHERE t.ledger_id = v.ledger_id
+                                                              AND t.id = v.record_id AND t.deleted_at IS NULL)
+                          ELSE FALSE END
                 """.formatted(PERSONAL_TYPES.stream().map(t -> "WHEN '" + t.name() + "' THEN EXISTS (SELECT FROM "
                         + table(t) + " t WHERE t.ledger_id = :l AND t.id = v.record_id)")
                         .collect(java.util.stream.Collectors.joining(" ")));
-        List<String> names = types.stream().map(Enum::name).toList();
+        // An IN list can't be empty: a name and an id no row has stand for none.
+        List<String> names = types.isEmpty() ? List.of("NONE") : types.stream().map(Enum::name).toList();
+        List<Long> budgets = families.isEmpty() ? List.of(-1L) : families.stream().map(LedgerScope::ledgerId).toList();
         long total = jdbc.sql("SELECT count(*) " + archived).param("l", scope.ledgerId()).param("types", names)
-                .query(Long.class).single();
-        List<ArchivedRecord> content = jdbc.sql("SELECT v.id, v.record_type, v.record_id, v.seq, v.revision, v.at, "
-                        + "v.content " + archived + " ORDER BY v.at DESC, v.id DESC LIMIT :limit OFFSET :offset")
-                .param("l", scope.ledgerId()).param("types", names).param("limit", size)
+                .param("fs", budgets).query(Long.class).single();
+        List<ArchivedRecord> content = jdbc.sql("SELECT v.id, v.ledger_id, v.record_type, v.record_id, v.seq, "
+                        + "v.revision, v.at, v.content " + archived
+                        + " ORDER BY v.at DESC, v.id DESC LIMIT :limit OFFSET :offset")
+                .param("l", scope.ledgerId()).param("types", names).param("fs", budgets).param("limit", size)
                 .param("offset", (long) page * size)
                 .query((row, n) -> {
                     RecordType type = RecordType.valueOf(row.getString("record_type"));
                     return new ArchivedRecord(type.name(), row.getLong("record_id"), row.getInt("seq"),
                             row.getLong("revision"), row.getTimestamp("at").toInstant(),
-                            RecordLabel.of(type, map(row.getString("content"))));
+                            RecordLabel.of(type, map(row.getString("content"))),
+                            type == RecordType.FAMILY_RECORD ? row.getLong("ledger_id") : null);
                 }).list();
         return new ArchivedPage(content, page, size, total, Math.toIntExact((total + size - 1) / size));
     }
@@ -185,6 +206,10 @@ public class RecordHistory {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public HistoryPage page(LedgerScope scope, RecordType type, long recordId, int page, int size,
             Function<VersionRow, List<?>> changes) {
+        if (type == RecordType.FAMILY_RECORD) {
+            // A family record's marks as a personal record's (HIST-4 part d-2, lifts D-1377).
+            return withArchived(scope, type, recordId, page(scope, type, recordId, page, size, changes, true));
+        }
         return page(scope, type, recordId, page, size, changes, false);
     }
 

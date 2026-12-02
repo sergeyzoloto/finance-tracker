@@ -12,7 +12,7 @@ Detail lives outside this file and loads only when needed. Read the file named b
 | frontend | `frontend/CLAUDE.md`, then `docs/claude/frontend-map.md` |
 | e2e specs | `e2e/CLAUDE.md`, `e2e/README.md` |
 | deploy, server, Docker, Caddy | `deploy/CLAUDE.md` (the deploy rules load by themselves), `deploy/RUNBOOK.md` |
-| what production runs now, deploy history | `deploy/RUNBOOK.md` ("Deployed revisions", "Production now"); older detail in `docs/claude/state-and-deploy-history.md` |
+| what production runs now, deploy history | `deploy/RUNBOOK.md` ("Deployed revisions", "Production now"); archived checklists, rows and blocks in `docs/runbook-archive/`; older detail in `docs/claude/state-and-deploy-history.md` |
 | which test covers what | `docs/claude/test-catalog.md` (or grep the tests) |
 | importer command line, Docker-Maven test run | `docs/claude/importer-and-testing.md` |
 | auth, Keycloak theme | `docs/auth.md`, `docs/claude/auth-and-themes.md` |

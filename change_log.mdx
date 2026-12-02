@@ -3,6 +3,33 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-02 · Record of the HIST-4 deploy
+
+Committed as `docs: record the HIST-4 deploy of 17d584f, fix HIST-4.expected, D-1450–D-1454`, the commit that adds this entry.
+
+**Changes**
+- Production runs `17d584f` since 2026-12-02: V22 to V26 in one deploy, `run` stopped at step 4.3 on the baseline job's 136 versions, checks and suite by hand, then `deploy.sh adopt`. Recorded from the owner's pasted output in the runbook ("Deployed revisions", "Production now"), `docs/claude/state-and-deploy-history.md` and D-1450 to D-1454.
+- `deploy/checks/HIST-4.expected`: its first line now expects Flyway 26.
+- `deploy/tests/run.sh`: the one assertion that pinned that line to V24 now expects V26. Beyond the task's "one check-file line"; without it CI's "Deploy scripts" job fails.
+- Runbook: step 12 (12.1, 12.10, 12.11) uses `verify HIST-4` and `17d584f`; the HIST-4 pre-check notes now say what the deploy ran and printed; FX-1's row moved to `docs/runbook-archive/deployed-revisions-fx-1-2026-11-15.md`. No HIST-4 checklist was in the runbook, so none moved.
+- `CLAUDE.md` names the runbook's archive.
+
+**Verified**
+- `HIST-4.sql` as `finance_checks`, read only, on a throwaway `postgres:17-alpine` migrated V1 to V26 by Flyway 11.7.2: `diff` with `HIST-4.expected` exit 0, `cmp` identical.
+- `deploy/tests/runbook-test.sh`: exit 0, `292353 bytes (limit 350000); 8 archive files; 226 relative links checked; 0 failures`, `runbook-test: all passed`.
+- `deploy/tests/run.sh`: first run exit 1, `165 passed, 1 failed, of 166 cases` (it pinned Flyway V24 in `HIST-4.expected`); after that assertion's change exit 0, `166 passed, 0 failed, of 166 cases`.
+- `deploy/tests/mutate.sh`: exit 0, `Every mutation was caught.` ShellCheck 0.11.0 on the deploy scripts and tests: exit 0.
+- `.github/scripts/tests/mutations-needed-test.sh`: exit 0, `18 cases, 0 failed`.
+- `scripts/check-forbidden-names.sh`: exit 0. This log compiles with `@mdx-js/mdx` 3.1.1.
+- Strict review: APPROVED, no blocker, two minors: one added a sentence to step 12's figures; D-1450's wording is the task's own and stays.
+- No backend, frontend or e2e run: no application code and no behaviour change.
+
+**Open**
+- D-1454: `deploy.sh run`'s step 4.3 must not stop on the `record_versions` growth that the baseline job causes.
+- Until the next deploy `verify HIST-4` on the server prints the one known difference (D-1453).
+- Not recorded: the after-dump's SHA-256.
+- Not pushed.
+
 ## 2026-12-02 · Runbook shrunk: deployed stages' checklists and old history archived (D-1447 to D-1449)
 
 Committed as `docs: shrink the runbook, archive deployed stages' checklists and old history, D-1447–D-1449`, the commit that adds this entry.

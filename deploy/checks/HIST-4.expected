@@ -1,4 +1,4 @@
-flyway latest 24 book snapshots true
+flyway latest 26 import stamp versions to the importer true
 exchange_rate_source_check names CBR,ECB,MANUAL
 exchange_rate_key unique on base_currency,quote_currency,rate_date,source,user_id nulls not distinct true
 exchange_rate_owner_check names source and user_id true

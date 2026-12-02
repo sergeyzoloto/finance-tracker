@@ -866,12 +866,20 @@ imported 50) and the reconciliation **Passed** (3210 points), the family debt co
 his transactions file with D-235's 32 columns (the owner's `Transactions.csv`, the partner's named after him), each in
 his own browser session, each with the same later **Import up to**; the accounts, categories and daily files are no
 input any more (D-228, D-232, D-233). Step 12 is that monthly import. It is a task of its own, never part of a deploy, with both participants present. The procedure (12.0 to
-12.12) is the same every month; the numbers it expects are in [Step 12's figures](#step-12s-figures-2026-11-13),
+12.12) is the same every month; the numbers it expects are in [Step 12's figures](#step-12s-figures-2026-11-30),
 valid for one export and one date only (D-212). The first run was September 2026: `export-2026-10-21`, **Import up to
 2026-09-30**; the second October 2026, on 2026-11-05: `export-2026-11-05`, **Import up to 2026-10-31** (D-319). The
 third, rehearsed by R-NOV on 2026-11-14 on `388c90a`: `export-2026-11-14`, **Import up to 2026-11-13** for both, mid-month
 (D-750), both files from 2026-10-01, so October is imported again (D-751); the partner's file is the PM's rebuild of his
-export (D-752); it ran on 2026-11-14 and matched the figures in every phase (D-766, "Deployed revisions"). The run after it is **Import up to 2026-11-30**, rehearsed first; its figures replace these.
+export (D-752); it ran on 2026-11-14 and matched the figures in every phase (D-766, "Deployed revisions"). The fourth,
+November 2026 (the December monthly import), ran on 2026-12-02 on `b66115f`: `export-2026-12-02`, **Import up to
+2026-11-30** for both ([its figures](#step-12s-figures-2026-11-30), "Deployed revisions"). The next run is rehearsed
+first on production's code of that day; its figures replace these.
+
+**The files (D-1444, a decision).** A monthly file holds only the new month: its "from" is the first day of that month.
+The import compares only the file's own period, so the month before is not imported again (as D-751 did on 2026-11-14)
+and its records are not reported as "No longer in the files" (rehearsal and production of 2026-12-02 showed 0 for both
+members). A mid-month run, as D-750's, is the exception.
 
 **The order is fixed (D-204, D-258): (1) the owner's import, (2) the partner's import.** Since D4b neither's check
 depends on the other's records (D-255: another member's records move one's family debt and equity together by 0), so the
@@ -886,8 +894,14 @@ backup after it has passed its restore test. Until then the partner doesn't open
 
 - **Not between 03:30 and 04:30 UTC** (D-125), when the host may reboot by itself. Start at a time when 12.1 to 12.10
   fit before 03:30 UTC; a stop for that hour is not a failure, and the next block waits for 04:30.
-- **Production changes only through the imports and the backups.** Every other block is read only. Server blocks start
-  with `# On the server`, laptop blocks with `# On the laptop`; read-only blocks say so in their first comment.
+- **Production changes only through the imports and the backups**, with one named exception: a member's own deletion in
+  the app under the next rule (D-1445). Every other block is read only. Server blocks start with `# On the server`,
+  laptop blocks with `# On the laptop`; read-only blocks say so in their first comment.
+- **A row deleted in Excel after it was imported (D-1445, a decision).** The import reports it under "No longer in the
+  files" and deletes nothing, and the check against the file fails by exactly that row's amount, so the commit is refused
+  (D4c, D-336; no override). The way out: the member who deleted the row deletes that record in the app themselves, after
+  B2 and before their own dry run. This is the only write to production besides the imports and the backups. First
+  applied on 2026-12-02, to the partner's Excel ID 12874.
 - **No block needs editing.** Two values are typed, never pasted: the confirmation `E2E PROD` of the end-to-end suite
   (12.12), and a dump's name in a restore (12.13), which [Restore from a backup](#restore-from-a-backup) takes as it
   always has. No block here holds an answer to a question.
@@ -942,7 +956,7 @@ first on the laptop, never production, **from production's latest dump** (D-220)
    container), the restore drill B2's over it.
 4. `scripts/rehearsal-db.sh --remove` at the end.
 
-Its figures replace [Step 12's figures](#step-12s-figures-2026-11-13) before step 12 runs. D3d-doc rehearsed
+Its figures replace [Step 12's figures](#step-12s-figures-2026-11-30) before step 12 runs. D3d-doc rehearsed
 September 2026 from a replay (data/private/reports/D3d-doc.md); D3e from B3, production's dump after step 12, with D3e's
 code ([D3e's rehearsal from B3](#d3es-rehearsal-from-b3-september-again)).
 
@@ -951,36 +965,47 @@ files the rehearsed ones, and how many rows do they hold?
 
 ```bash
 # On the laptop (read only)
-cd ~/dev/finance-tracker/data/private/export-2026-11-14 && python3 -I - <<'EOF'
-import csv, glob, hashlib
+cd ~/dev/finance-tracker/data/private/export-2026-12-02 && python3 -I - <<'EOF'
+import csv, datetime, glob, hashlib
 expected = [
-    ("the owner's transactions", "Transactions.csv", "8fe322800bae4e24d4a8fad8b52b8d7914f825085d845786ee4816719240aac0", 75),
-    ("the partner's transactions", "Transactions?*.csv", "f698d76cdbec5c7cca037988d30c065a857dddff8a827d85eabdda503a37624a", 290),
+    ("the owner's transactions", "Transactions-nov26.csv", "8c636e77e0ca20778d891d038cb424128925cf51eebcd702a4972b10254340a1", 56, 56, 7153, "2026-11-01", "2026-11-27"),
+    ("the partner's transactions", "*_nov26.csv", "20a440f5e6e226c399e77c2bb23097e3e4fc3dc9b365da949b4bdd1e3af1103a", 236, 236, 13095, "2026-11-01", "2026-11-30"),
 ]
+def day(text):
+    for form in ("%Y-%m-%d", "%d.%m.%Y", "%d.%m.%y", "%m/%d/%Y", "%b %d, %Y"):
+        try:
+            return datetime.datetime.strptime(text.strip(), form).date().isoformat()
+        except ValueError:
+            pass
+    return "unread"
 bad = 0
-for role, pattern, digest, rows in expected:
+for role, pattern, digest, rows, ids, highest, first, last in expected:
     files = glob.glob(pattern)
     if len(files) != 1:
         print(f"{role}: {len(files)} files match, not 1: STOP"); bad += 1; continue
     data = open(files[0], "rb").read()
     same = hashlib.sha256(data).hexdigest() == digest
-    line = f"{role}: {'same' if same else 'DIFFERENT'}"
-    if rows is not None:
-        with open(files[0], encoding="utf-8-sig", newline="") as f:
-            n = sum(1 for r in csv.reader(f, delimiter=";") if any(c.strip() for c in r)) - 1
-        line += f", rows {n} (expected {rows})"
-        same = same and n == rows
-    bad += 0 if same else 1
-    print(line)
-print("GATE: export-2026-11-14 as rehearsed" if bad == 0 else f"GATE: STOP, {bad} difference(s): rehearse again (D-212)")
+    with open(files[0], encoding="utf-8-sig", newline="") as f:
+        table = [r for r in csv.reader(f, delimiter=";") if any(c.strip() for c in r)]
+    head, body = [h.strip().upper() for h in table[0]], table[1:]
+    id_at = head.index("ID")
+    date_at = next(n for n, h in enumerate(head) if "DATE" in h)
+    numbers = {int(r[id_at]) for r in body if r[id_at].strip().isdigit()}
+    days = [day(r[date_at]) for r in body]
+    found = (len(body), len(numbers), max(numbers, default=0), min(days, default="unread"), max(days, default="unread"))
+    print(f"{role}: {'same' if same else 'DIFFERENT'}, rows {found[0]} (expected {rows}), "
+          f"distinct numeric IDs {found[1]} (expected {ids}), highest ID {found[2]} (expected {highest}), "
+          f"dated {found[3]} to {found[4]} (expected {first} to {last})")
+    bad += 0 if same and found == (rows, ids, highest, first, last) else 1
+print("GATE: export-2026-12-02 as checked" if bad == 0 else f"GATE: STOP, {bad} difference(s)")
 EOF
 ```
 
-You should see two lines, `the owner's transactions: same, rows 75 (expected 75)` and `the partner's transactions:
-same, rows 290 (expected 290)`, and last `GATE: export-2026-11-14 as rehearsed`. The partner's file is found by role
-(its name carries his), never by name. The rows are counted as the import counts them: every line with a value, less
-the header. **STOP** on any `DIFFERENT`, any `STOP` or another row count: these files are not the rehearsed ones, so
-none of the figures below holds. Rehearse with them first (D-212) and replace the figures.
+You should see two lines, each with `same` and every value as expected (the owner: rows 56, distinct numeric IDs 56,
+highest ID 7153, dated 2026-11-01 to 2026-11-27; the partner: 236, 236, 13095, 2026-11-01 to 2026-11-30), and last
+`GATE: export-2026-12-02 as checked`. The partner's file is found by a pattern (its name carries theirs), never by name.
+**STOP** on any `DIFFERENT`, any `STOP` or another value: these files are not the rehearsed ones, so none of the figures
+below holds. Rehearse with them first (D-212) and replace the figures.
 
 **12.1 The pre-flight**, on the server, read only, three blocks, each alone.
 
@@ -1002,15 +1027,16 @@ without `USEC`: start after the reboot has happened; the clone and `last-good` a
 commit [Production now](#production-now) names, in full, the code the month's figures were rehearsed on (D-220; for
 the run of 2026-11-13, as of UX-17's deploy, `388c90a1a5aaafd80cd58754e22e787cb357d103`, D-753; since IMP-1's deploy
 `0c1bfb60edaf76a6085b7a4926cc1c9b2ad09ca0`, D-775; since UX-18's deploy `6296e69ff9c66c824fc15764fedc403fd1c1e2a6`,
-D-811; since UX-19's deploy `d9cf51f69e9f81420485355a719f91ccd7c8f2f0`, D-840), `finish=passed`.
+D-811; since UX-19's deploy `d9cf51f69e9f81420485355a719f91ccd7c8f2f0`, D-840; for the run of 2026-12-02, as of HIST-3's
+deploy, `b66115f1d88989a8c2beb44a46c700d18b909022`), `finish=passed`.
 
 ```bash
 # On the server (read only)
-cd /opt/finance-tracker && deploy/deploy.sh verify UX-19
+cd /opt/finance-tracker && deploy/deploy.sh verify HIST-3
 ```
 
-You should see `verify UX-19 at …: OK` and the 24 numbers of the figures' **before** list (since UX-19's deploy
-`verify UX-19`, D-840, UX-18's before it, D-811, IMP-1's before it, D-775, UX-17's before it, whose expected file holds no count, as UX-16's to UX-1's and D4c's before it; `D3c.expected` names Flyway V15, D-326, D-333). **STOP** on any other number:
+You should see `verify HIST-3 at …: OK` and the numbers of the figures' **before** list (`verify HIST-3` for the run of
+2026-12-02; before it `verify UX-19`, D-840, UX-18's, D-811, IMP-1's, D-775, and UX-17's). **STOP** on any other number:
 either participant has written in the app since the rehearsed state, and the rehearsal's figures no longer hold (rehearse
 again from production's current state).
 
@@ -1021,10 +1047,12 @@ The participants (D-205), by the family budget's members with an account, so tha
 cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "SELECT line FROM (SELECT 0 AS n, '' AS r, 'family budgets ' || count(*) AS line FROM app.ledger WHERE type = 'SHARED' UNION ALL SELECT 1, m.role, m.role || ' ' || m.status || ', users with this email ' || (SELECT count(*) FROM app.users o WHERE lower(o.email) = lower(u.email)) || ', personal entries ' || (SELECT count(*) FROM app.journal_entry e JOIN app.ledger_member p ON p.ledger_id = e.ledger_id AND p.ledger_type = 'PERSONAL' WHERE p.user_sub = m.user_sub) FROM app.ledger_member m LEFT JOIN app.users u ON u.keycloak_id = m.user_sub WHERE m.ledger_type = 'SHARED' AND m.user_sub IS NOT NULL) AS lines ORDER BY n, r DESC" </dev/null
 ```
 
-You should see the figures' three **participants before** lines: `family budgets 1`, then the owner (`OWNER ACTIVE`)
-and the partner (`MEMBER ACTIVE`), each with `users with this email 1` and his personal entries. **STOP** on
-`users with this email` other than 1 (no users row, or two accounts with one email), on another count of family budgets
-(an end-to-end run in progress leaves one more: wait for its cleanup), or on other entries.
+You should see the figures' **participants before** lines: `family budgets 2`, then each member of a budget with `users
+with this email 1` and their personal entries: the owner, the test account's owner and the partner. The second budget is
+the demo household of the owner's own test account (`family_ledgers=2` since 2026-11-15), not an end-to-end run in
+progress (D-1446, a decision). **STOP** on `users with this email` other than 1 (no users row, or two accounts with one
+email), on any other count of family budgets (an end-to-end run in progress leaves one more: wait for its cleanup), or
+on other entries.
 
 **12.2 Backup B1, before the owner's import** (D-210), the block of 10.2:
 
@@ -1116,7 +1144,7 @@ cd /opt/finance-tracker && systemctl start pg-backup@finance.service && pg-resto
 
 ```bash
 # On the server (read only)
-cd /opt/finance-tracker && deploy/deploy.sh verify UX-19
+cd /opt/finance-tracker && deploy/deploy.sh verify HIST-3
 ```
 
 ```bash
@@ -1124,22 +1152,23 @@ cd /opt/finance-tracker && deploy/deploy.sh verify UX-19
 cd /opt/finance-tracker/deploy/app && docker compose exec -T postgres psql -X -At -U finance_checks -d finance -c "SELECT line FROM (SELECT 0 AS n, '' AS r, 'family budgets ' || count(*) AS line FROM app.ledger WHERE type = 'SHARED' UNION ALL SELECT 1, m.role, m.role || ' ' || m.status || ', users with this email ' || (SELECT count(*) FROM app.users o WHERE lower(o.email) = lower(u.email)) || ', personal entries ' || (SELECT count(*) FROM app.journal_entry e JOIN app.ledger_member p ON p.ledger_id = e.ledger_id AND p.ledger_type = 'PERSONAL' WHERE p.user_sub = m.user_sub) FROM app.ledger_member m LEFT JOIN app.users u ON u.keycloak_id = m.user_sub WHERE m.ledger_type = 'SHARED' AND m.user_sub IS NOT NULL) AS lines ORDER BY n, r DESC" </dev/null
 ```
 
-You should see `verify UX-19 at …: OK` with the figures' **after** numbers, and the **participants after** lines. **STOP**
+You should see `verify HIST-3 at …: OK` with the figures' **after** numbers, and the **participants after** lines. **STOP**
 on any other number.
 
 **12.11 The end-to-end suite's checkout**, on the laptop: a clean detached checkout of `last-good`'s commit (D-765),
 never `main`, which may be ahead of it by documents-only commits (on 2026-11-14 by two). The block names the commit of
 the run's figures, the one 12.1's `last-good` names (for the run of 2026-11-13, `388c90a`; since IMP-1's deploy `0c1bfb6`, D-775; since UX-18's
-deploy `6296e69`, D-811; since UX-19's deploy `d9cf51f`, D-840); the rehearsal of each run
+deploy `6296e69`, D-811; since UX-19's deploy `d9cf51f`, D-840; for the run of 2026-12-02, `b66115f`); the rehearsal of each run
 puts its own here with its figures.
 
 ```bash
 # On the laptop
-cd ~/dev/finance-tracker && test -z "$(git status --porcelain)" && git --no-pager branch --show-current && git checkout --detach d9cf51f69e9f81420485355a719f91ccd7c8f2f0 && test -z "$(git status --porcelain)" && git --no-pager log -1 --format='%H %s'
+cd ~/dev/finance-tracker && test -z "$(git status --porcelain)" && git --no-pager branch --show-current && git checkout --detach b66115f1d88989a8c2beb44a46c700d18b909022 && test -z "$(git status --porcelain)" && git --no-pager log -1 --format='%H %s'
 ```
 
 You should see the branch you were on (note it: 12.12's last block goes back to it), then git's note that you are in
-"detached HEAD" state, and last `d9cf51f69e9f81420485355a719f91ccd7c8f2f0` with UX-19's subject, the commit 12.1's
+"detached HEAD" state, and last `b66115f1d88989a8c2beb44a46c700d18b909022` with the subject
+`test: keep the shared test database under its connection limit in any class order`, the commit 12.1's
 `last-good` named, in full. Nothing after a line: the tree is dirty, STOP. Another commit: STOP.
 
 **12.12 The end-to-end suite against production** (D-51), on the laptop, alone in its block, last. Read its banner (the
@@ -1185,9 +1214,105 @@ Restore only once the PM has read the STOP's output and said so; a dry run never
 After a restore, step 12 starts again at the phase after that dump: from B1 at 12.3, from B2 at 12.6 (the owner's go
 stays given), with the same figures; a cause that the rehearsal didn't show means rehearsing again first.
 
+### Step 12's figures: 2026-11-30
+
+**The current figures**, for step 12's fourth run, on `b66115f1d88989a8c2beb44a46c700d18b909022` (HIST-3 parts 1 to 4,
+Flyway V21, acceptance off). Valid only for `export-2026-12-02`'s two files (12.0's hashes) and **Import up to
+2026-11-30** for both (D-212), on production as **before** below shows it. The run was on 2026-12-02.
+
+**The files (D-1444).**
+
+- The owner's `Transactions-nov26.csv`: 56 rows, IDs 7098 to 7153 contiguous, dated 2026-11-01 to 2026-11-27, highest ID
+  7153.
+- The partner's file: 236 rows, IDs 12856 to 13095 with gaps 12874 and 12883 to 12885, dated 2026-11-01 to 2026-11-30,
+  highest ID 13095.
+- Compared with `export-2026-11-14`: no ID missing, duplicated or renumbered; all 17 (owner) and 93 (partner) rows
+  present in both exports are identical in every column; new rows: the owner 39 (7115 to 7153), the partner 143 (12953
+  to 13095), all dated 2026-11-14 or later. The partner's 12874 (03.11) was in the old export and is absent from the new
+  one (deleted in Excel). The owner's 7114 (14.11, not imported on 2026-11-14) is now in range.
+- No row dated 2026-12-01 or later in either file. The owner's two app-edited rows (Excel IDs 211 and 2839) lie outside
+  the files' period and appear in no group.
+
+**Before** (`verify HIST-3`, 2026-12-02T15:25Z; the numbers of 2026-11-25 except `activity_events` 5 to 9):
+`accounts=75`, `activity_events=9`, `categories=93`, `counterparties=1416`, `entries=43029`, `family_accounts=3`,
+`family_import_cutoffs=2`, `family_invites=1`, `family_journal=12648`, `family_ledgers=2`, `family_links=36430`,
+`family_members=4`, `family_members_active=4`, `family_members_former=0`, `family_members_left=0`,
+`family_records=12635`, `family_shares=24000`, `history_pending=0`, `import_batches=12`, `imported_entries_deleted=0`,
+`imported_family_sides=8784`, `notifications=0`, `outside_their_ledger=0`, `personal_ledgers=4`, `personal_members=4`,
+`record_versions=20815`, `settings=4`, `users=4`.
+
+**Participants before:** `family budgets 2`; the owner `ACTIVE`, personal entries 19027; the test account's owner
+`ACTIVE`, 5; the partner `MEMBER ACTIVE`, 23997; users with this email 1 each.
+
+**B1** (12.2's restore test, `finance-2026-12-02T1638Z.dump`): tables 26, migration 21, users 4, settings 4, ledgers 6,
+members 8, accounts 75, categories 93, counterparties 1416, entries 43029, postings 86429, posted_amounts
+72138552.8394, unbalanced 0, manual_rates 0, family_records 12635, family_shares 24000, family_links 36430,
+family_journal 12648, family_invites 1, record_versions 20815, activity_events 9, notifications 0.
+
+**Phase 1, the owner's import (12.3, 12.4):**
+
+- The file line: "56 rows, highest ID 7153, last row dated 2026-11-27".
+- Dry run: created 39, updated 0, unchanged 16, no longer in the files 0, conflicts 0, not imported 1 (7153, an income on
+  FAMILY_DEBT that the partner's family rows carry, D-84), skipped 0, errors 0, warnings none, "0 rows of 56 of yours".
+- By kind, created: family rows 17 expenses, 1 income, 7 refunds; personal rows 1 income, 5 transfers; settlements 8.
+  Unchanged: family rows 6 expenses, 6 refunds; personal rows 3 transfers; settlements 1.
+- Accounts 0 new, 0 renamed; categories 0; payees 0 new. No ID-gap line (the IDs are contiguous); every sync group
+  empty.
+- The check: Passed, 4 month-end balances from 2026-11-01 to 2026-11-27, 56 rows, 0 failing; CREDITOR_DEBT EUR 0.00,
+  EQUITY+FAMILY_DEBT EUR -72.06, ING_DEBIT EUR -56.04, REVOLUT EUR -16.02, every Explained 0.00.
+- The commit: 39 created, 0 updated. The check again: 0 created, 0 updated, unchanged 55, not imported 1, Passed.
+  Integrity `[]`.
+
+**B2** (12.5, `finance-2026-12-02T1642Z.dump`, 6297034 bytes): as B1 but entries 43125, postings 86621, posted_amounts
+72145252.7994, family_records 12668, family_shares 24050, family_links 36520, family_journal 12681, record_versions
+20854, activity_events 11, notifications 1.
+
+**Phase 2, the partner's import (12.6, 12.7)**, after the partner deleted 12874 in the app (D-1445):
+
+- The file line: "236 rows, highest ID 13095, last row dated Nov 30, 2026".
+- Dry run: created 137, updated 5, unchanged 162, no longer in the files 0, conflicts 0, not imported 1 (a benefit row,
+  D-179), skipped 0, errors 0, "0 rows of 236 of yours". Warnings 1: the file's two ID gaps, 12874 and 12883-12885
+  (12883 to 12885 are October rows, outside the period).
+- By kind, created: family rows 96 expenses, 2 incomes, 5 refunds; personal rows 1 currency exchange, 3 incomes, 30
+  transfers. Updated: settlements 5. Unchanged: family rows 61 expenses, 69 payment sides, 8 refunds; personal rows 1
+  income, 22 transfers; settlements 1.
+- "Payees and people: 1 new"; accounts and categories 0.
+- "Your family rows": records as imported before 69, changed 0, new 103, payment side attached 103; settlements matched:
+  same date and amount 2, several on the date 3, every other way 0; conversions 0 of 0; rows without a counterpart 0;
+  the other member's settlements without your side 0; benefit rows checked 1.
+- "Benefit months: 1 compared, none differs" (the 67 warnings of 2026-11-14 are gone: the file starts in the month).
+- The check: Passed, 7 month-end balances from 2026-11-01 to 2026-11-30, 236 rows, 0 failing; CREDITOR_DEBT EUR -37.60,
+  EQUITY+FAMILY_DEBT EUR 65.01, EQUITY+FAMILY_DEBT RUB -2193.48, GEMEENTE_R_FUND EUR 101.39, ING_DEBIT_CARD EUR 900.02,
+  ING_DEPOSIT EUR -1024.00, TINKOFF_DEPOSIT RUB 2306.52, every Explained 0.00.
+- The commit: 137 created, 5 updated. The check again: 0 created, 0 updated, unchanged 407 (304 plus the 103 payment
+  sides attached by the commit), not imported 1, Passed. Integrity `[]` in both windows.
+
+**B3** (12.9, `finance-2026-12-02T1647Z.dump`, 6338607 bytes): as B1 but counterparties 1417, entries 43464, postings
+87301, posted_amounts 72188805.7594, family_records 12771, family_shares 24256, family_links 36825, family_journal
+12785, record_versions 20993, activity_events 14, notifications 3.
+
+**After** (`verify HIST-3` OK, 2026-12-02T16:49Z): as **before** but `activity_events=14`, `counterparties=1417`,
+`entries=43464`, `family_journal=12785`, `family_links=36825`, `family_records=12771`, `family_shares=24256`,
+`import_batches=14`, `imported_family_sides=8928`, `notifications=3`, `record_versions=20993`. **Participants after:**
+personal entries: the owner 19192, the test account's owner 5, the partner 24267. `imported_entries_deleted` stays 0
+after the deletion of 12874 (a family record, no tombstone). Notifications by kind (the rehearsal): FAMILY_IMPORTED 2,
+FAMILY_CHANGES 1 (informational; acceptance is off).
+
+**The end-to-end suite** (12.12, `b66115f`, clean tree, 2026-12-02T16:53:31Z to 16:58:32Z, `E2E_FAMILY` on): PASSED;
+`new-family`, `apex` and `new-account` skipped; cleanup passed for both accounts; password search 0 hits.
+
+**The rehearsal** (before the run): `finance-2026-12-02T0236Z.dump` restored by `scripts/rehearsal-db.sh` into a scratch
+worktree's database, the api and Vite from a worktree at `b66115f`. The restore's numbers equal `verify`'s (users 4,
+ledgers 6, members 8, accounts 75, categories 93, counterparties 1416, entries 43029, postings 86429, family_records
+12635, family_shares 24000, family_links 36430, family_journal 12648, family_invites 1). Both members' rehearsed reports
+equal production's above in every total and balance. The one difference is the partner's first dry run, before the
+deletion of 12874, the source of D-1445: check Failed, CREDITOR_DEBT EUR file -37.60 against app -34.11,
+EQUITY+FAMILY_DEBT EUR 65.01 against 61.52, both by 3.49 (12874: 03.11, 3.49 EUR, a family row, deleted deliberately).
+After the deletion: Passed, 0 in "No longer in the files".
+
 ### Step 12's figures: 2026-11-13
 
-**The current figures** (D-756), for step 12's third run, on `388c90a` (UX-17, D-753). Valid only for
+**History**, replaced as the current figures by [2026-11-30's](#step-12s-figures-2026-11-30). The figures (D-756), for step 12's third run, on `388c90a` (UX-17, D-753). Valid only for
 `export-2026-11-14`'s two files (12.0's hashes) and **Import up to 2026-11-13** for both (D-212, D-750), on production as
 **before** below shows it. Rehearsed by R-NOV on 2026-11-14 on the laptop: `finance-2026-11-14T1015Z.dump` (UX-17's
 after-dump, 4812005 bytes, SHA-256 `4592577d4a2b28e61282b2228d4465e20708a058da4a6b95205c4b4c5eb7f373`) restored by
@@ -1563,6 +1688,7 @@ prints a row's text (no pipe character in it).
 
 | Date | Commit the images were built from | What |
 | --- | --- | --- |
+| 2026-12-02 | `b66115f1d88989a8c2beb44a46c700d18b909022`; the database: November 2026 imported by both participants | **Not a deploy: step 12's fourth run on b66115f**, [step 12](#12-monthly-import-two-participants), `export-2026-12-02`, **Import up to 2026-11-30** for both, by [its figures](#step-12s-figures-2026-11-30). The owner: 39 created, 0 updated, check Passed. The partner, after deleting their record of Excel ID 12874 in the app (D-1445): 137 created, 5 updated, check Passed. Integrity `[]`. `verify HIST-3` OK before (15:25Z) and after (16:49Z): entries 43029 to 43464, family_records 12635 to 12771. Dumps, all restore tests PASS: B1 `finance-2026-12-02T1638Z.dump` (6283724 bytes), B2 `finance-2026-12-02T1642Z.dump` (6297034 bytes), B3 `finance-2026-12-02T1647Z.dump` (6338607 bytes). e2e:prod 16:53:31Z to 16:58:32Z from b66115f, clean tree, `E2E_FAMILY` on: PASSED; new-family, apex and new-account skipped; cleanup passed for both accounts; password search 0 hits. D-1412 (family records created by the import have an import reference without a history version) was accepted for this run, not worked around; V26 repairs it at the HIST-4 deploy. The HIST-4 batch deploys after this import (the deploy freeze ends with it). |
 | 2026-11-25 | `b66115f1d88989a8c2beb44a46c700d18b909022` (test: keep the shared test database under its connection limit in any class order), the batch HIST-3 parts 1 to 4: 4d3067e (docs), c99e972 (V21 counters and the acceptance switch), 5eab7d9 (deferred family posting and the author rule), 2dba22b (the Accept action, the pending summary, the integrity report), 14e6f3e (the acceptance switch, the stage checks, the reconcile, D-1173's dry run note); stage HIST-3; **migration V21 (family record counters)**; dark: acceptance **off**, no UI. Not deployed: 14e6f3e itself. CI run 195 failed on 2026-11-24 with "too many clients already" (seed 195), so the deploy refused at its step 1.5; b66115f (D-1182: max_connections 300 for the shared test database) turned CI green (run 196) and was deployed instead. Deploy 2026-11-25 06:46Z to 06:50Z by run folder `2026-11-25T064628Z-b66115f`; the server had rebooted at 04:00Z before it. Before: dump `finance-2026-11-25T0646Z.dump` 6279550 bytes, SHA-256 `bc71ca7a652c021a8fa6fc192c093cd09e114eae893debe9c1a73096bc8b419c`, restore PASS, migration 20. After: dump `finance-2026-11-25T0650Z.dump` 6282538 bytes, SHA-256 `add272adbeb31f808e43e8751177aa8939972e0e27ed7a82a9b49ddbf6283a62`, restore PASS, migration 21. Flyway V21 applied in 79 ms; api started in 7.991 s; "Family ledgers (D-25): on"; "Family acceptance: off". Numbers the same before and after: `family_records=12635`, `family_links=36430`, `record_versions=20815`, `family_journal=12648`, `family_shares=24000`. HIST-3 stage checks as expected (68 lines). e2e:prod 2026-11-25T06:53Z to 06:58Z PASSED (e2e-a and e2e-b deleted, password search 0 hits; new-family, new-account and apex skipped). Finish passed at 07:00:38Z and 07:00:40Z, pages 5 of 5, family numbers as before. Images: api `sha256:74c245018b3c9e7f145d6911e621e24fa3d97202b0ef0b1ce0740ac2923af2be`, web `sha256:bbcc6d21f81dadebf2f461114f0466744a4551ea5b54d573bfd12b445be67653`. No manual browser checks: D-1183. Recorded by the HIST-3 part 5 commits (D-1183, D-1182). |
 | 2026-11-23 | `d1c3c1f944e0016795226f901adf14f13443ac28` (feat(accounts): base currency first in the new account form; privacy draft matches privacy.html) | HIST-2 deployed as part of the batch's deploy: the commits from `412b76d` to `d1c3c1f` (accounts: create an account from the Accounts page; owner decisions D-1149, D-1150; the base currency first in the new account form). No migration (Flyway stays at V20). The stage name HIST-2 is reused for the batch's deploy (D-1152). Production run PASSED, with the account spec skipped in production (D-1149) and the new-family check skipped by design. `deploy.sh finish` first failed on the family numbers, because a demo budget was loaded in the owner's test account; the owner then recorded the state with `deploy.sh adopt` and `verify HIST-2` passed. CI on Ubuntu 26.04 run 44 success. |
 | 2026-11-23 | `412b76dcaad96b764e9326f3e6c058abb34119bc` (feat: privacy text, deploy checks and the e2e spec for HIST-2 (HIST-2 part 2, step 4)) | HIST-2 (parts 1 and 2: the notification table, V20, the History panel, the Activity page, the badge and list, the privacy text; D-1077 to D-1145), **migration V20 (`notification`)**. Run folder `2026-11-23T114741Z-412b76d`; status deployed; finish done; verify HIST-2 OK; training rollback to `2ba4902` answered "no", nothing changed. Superseded as last good by `d1c3c1f` (the row above), recorded by `adopt` and `verify HIST-2` OK on 2026-11-23. |
@@ -1697,6 +1823,10 @@ prints a row's text (no pipe character in it).
 | 2026-09-28 | `070fab2` (Change log: D2c's commit) | First deploy, steps 1 to 9 of this runbook (D3). Step 10, the import, is still to do. Certificate from Let's Encrypt (YE2), valid until 2026-12-27; Caddy renews it. |
 
 ### Production now
+
+**Added after step 12's fourth run (2026-12-02):** the app runs `b66115f1d88989a8c2beb44a46c700d18b909022` (HIST-3 parts 1 to 4, Flyway V21, acceptance off), `last-good` since 2026-11-25. Both members' histories are imported up to 2026-11-30.
+
+- **The next step 12** runs on the code production runs then. Until HIST-4's deploy that is `b66115f` with `verify HIST-3`; the HIST-4 batch's checklist must replace `verify HIST-3` and the commit with its own stage name and commit in 12.1, 12.10 and 12.11. It is rehearsed first on production's code of that day (D-220). This bullet replaces the older "next step 12" bullets below.
 
 **Added by the maintenance package's first commit (after HIST-1's deploy; D-1072 onwards):** the app runs `2ba4902` (HIST-1, M; V19), `last-good` naming `2ba4902` **by `deploy.sh adopt`**, not by `finish` (`run` ended `failed` at step 4.6, the restore test racing the baseline job: 20,815 against 11,992 `record_versions`, D-1073; `finish` refuses a failed run; after `adopt`, `verify HIST-1` OK). Flyway V19; the baseline wrote 20,815 versions in 16,837 ms; "CI on Ubuntu 26.04" #43 success; the rollback drill (`rollback.sh d44df66…`) was refused at its confirmation prompt, as meant. The rollback state is `rollback.sh d44df66…`, unconditional (images only; V19 stays and the previous image ignores it, D-1040). Deployed 2026-11-18 (`run` folder `2026-11-18T205317Z-2ba4902`, `adopt` 21:14:33Z, `verify HIST-1` OK 21:15:31Z), api image `sha256:c1c997e4…` and web image `sha256:30335a5a…` (full values and the dumps' SHA-256s in HIST-1's row of "Deployed revisions"). **After a failed `run`, `adopt` first, then `verify`** (D-1073).
 

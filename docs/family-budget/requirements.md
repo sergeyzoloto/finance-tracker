@@ -182,6 +182,8 @@ Amended in D3c-fix on 2026-10-15: D3c's choices confirmed by the PM; new D-192 t
 
 Amended in D3c on 2026-10-15: new D-174 to D-191 (D-174 to D-181 and D-184 decided by the owner, the others by the PM), about the partner's claim of his seat and his own import, what passes to him with the claim, who imports what afterwards, the reconciliation of his files, D3b-run's demo data and step 10's order, the safety of deleting and leaving, and D3c's local real-data run; the agent's choices of D3c; the planned stages (D3c, D3c-accept, D3c-run).
 
+Amended on 2026-12-02 with step 12's fourth run: new D-1444 to D-1446 (the monthly file's period, a row deleted in Excel, the second family budget at 12.1).
+
 ## Background
 The app is a personal finance tracker with double-entry bookkeeping: React SPA, Spring Boot BFF (confidential Keycloak client finance-tracker, tokens server-side), PostgreSQL with Flyway, deployed at https://app.finance-nl.com. Today every owned row belongs to one user (user_id = Keycloak sub), access to another user's object returns 404, and DataIsolationApiTests fails when an endpoint is not covered by an isolation check (since F2a; before, it failed only for an endpoint missing from a hand-kept list). OwnedRepository leaves out unscoped methods but does not stop unscoped native SQL, and ten classes use JdbcClient. There is no ledgers table today; a user's ledger is the set of rows keyed by their sub. Migration V5 introduces the ledger and membership tables. The existing SharedExpense entry kind splits an expense by user_settings.default_share_ratio and posts the partner's part to the FAMILY_DEBT liability ("Debt to family budget"); the partner is not a user.
 
@@ -1735,6 +1737,9 @@ Added in OPS-3 (2026-10-26; decided by the PM, as OPS-3's task states them)
 - D-1441 (manager, HIST-4 part f) `FamilyRecordRandomTests` gets a restore step from a sequence of its own (snapshot one time in ten, restore one in ten, half undone), its model read again after a restore; its full-volume fingerprint changed. (ADR 0006, 15.20)
 - D-1442 (manager, HIST-4 part f) The test helper `HistoryOracle.verify` reads an ARCHIVE version as a removal, as `LedgerState` does. (ADR 0006, 15.20)
 - D-1443 (manager, HIST-4 part f) With acceptance on, a quarter of the random restores are made without everybody caught up (FAMILY_PENDING_CHANGES reachable); for those the "paid later" and undo comparisons aren't made. (ADR 0006, 15.20)
+- D-1444 (decision, step 12's fourth run). A monthly file holds only the new month: its "from" is the month's first day, not the month before again as on 2026-11-14 (D-751). The import compares only the file's own period, so the earlier month's records are not "No longer in the files" (0 for both members). A mid-month run, as D-750's, is the exception.
+- D-1445 (decision, step 12's fourth run). A row a member deleted in Excel after it was imported is reported under "No longer in the files", nothing is deleted, and the check fails by exactly its amount, so the commit is refused (D4c; no override). The member deletes that record in the app themselves, after B2 and before their own dry run. It is the only write to production besides the imports and the backups: a named exception to that rule. Applied on 2026-12-02 to the partner's Excel ID 12874.
+- D-1446 (decision, step 12's fourth run). "family budgets 2" in 12.1's participants block is no stop for this production: the second budget is the demo household of the owner's own test account. 12.1 expects 2; any other count stays a stop.
 
 ## Planned stages
 - F1: analysis and ADR 0003 (done).

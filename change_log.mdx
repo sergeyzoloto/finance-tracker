@@ -3,6 +3,23 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-02 · Step 12's fourth run recorded (Import up to 2026-11-30)
+
+Committed as `docs: step 12's fourth run (Import up to 2026-11-30), D-1444–D-1446`, the commit that adds this entry.
+
+**Changes**
+- Documentation only. `deploy/RUNBOOK.md`: step 12's intro, rules, 12.0, 12.1, 12.10 and 12.11; the new section "Step 12's figures: 2026-11-30" (the 2026-11-13 figures marked as history); a row in "Deployed revisions" (not a deploy); a "next step 12" bullet in "Production now".
+- Decisions in `docs/family-budget/requirements.md` and the runbook: D-1444 (a monthly file holds only the new month), D-1445 (a row deleted in Excel: the member deletes the record in the app; the named exception to "imports and backups only"), D-1446 (`family budgets 2` is expected).
+
+**Verified**
+- 12.0's block, taken from the runbook's text, run on the laptop: exit 0, both files `same`, `GATE: export-2026-12-02 as checked`.
+- Every anchor link in the runbook resolves. `scripts/check-forbidden-names.sh`: exit 0.
+- No deploy script or check file changed, so no deploy tests; no code, so no test suite and no e2e run. The production figures are as the task gave them, not re-read.
+
+**Open**
+- Step 12's prose outside this task's list still describes the 2026-11-14 run (12.3, 12.4, 12.6, 12.12).
+- Not pushed.
+
 ## 2026-12-01 · HIST-4 part f: random tests of book and version restores
 
 Not committed yet.

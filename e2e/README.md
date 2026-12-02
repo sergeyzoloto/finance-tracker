@@ -180,7 +180,7 @@ names the demo's button, with its file and line.
 ## Running it in production
 
 From a clean checkout of the commit the checklist names (the deployed one), on the laptop. The first run, in OPS-2b's
-deploy (D-56; `deploy/RUNBOOK.md`, "OPS-2b's deploy checklist with the suite"), is the exception: it runs from
+deploy (D-56; ["OPS-2b's deploy checklist with the suite"](../docs/runbook-archive/checklists-OPS-2b-to-D3b.md#ops-2bs-deploy-checklist-with-the-suite)), is the exception: it runs from
 `feature/qa-1`'s last commit, which QA-1b's report names, not from the deployed one, which predates the suite and its
 fix of the confirmation (QA-1b).
 

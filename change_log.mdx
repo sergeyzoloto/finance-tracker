@@ -3,6 +3,35 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-02 · Runbook shrunk: deployed stages' checklists and old history archived (D-1447 to D-1449)
+
+Committed as `docs: shrink the runbook, archive deployed stages' checklists and old history, D-1447–D-1449`, the commit that adds this entry.
+
+**Changes**
+- Documentation and its tests only. `deploy/RUNBOOK.md` went from 1,475,333 to 288,612 bytes. Moved verbatim (only link targets changed) into seven files of `docs/runbook-archive/`: the 40 deployed checklists, 116 "Deployed revisions" rows, 6 "Production now" blocks, and step 12's older figures and rehearsals. The runbook has a new index, "Archived deploy checklists and history".
+- Kept: reference sections, steps 1 to 12, the three HIST-4 notes, the current step 12 figures, the newest three "Production now" blocks, and 17 revision rows (the newest 12 and 5 that live sections refer to, mostly in plain words).
+- D-1447 (manager): the archive's place and form. D-1448 (manager): what the runbook keeps. D-1449 (manager): the guard against regrowth. All in `docs/family-budget/requirements.md`; the task stated their content.
+- (manager) Inside moved text only link targets may change, so that links still resolve. The size limit is 350,000 bytes.
+- New `deploy/tests/runbook-test.sh` (size, relative links and anchors, its own failing cases), a step of CI's "Deploy scripts" job. `.claude/rules/deploy.md` now says the recording commit archives too.
+- References updated in `e2e/README.md`, `docs/README.md`, `docs/claude/state-and-deploy-history.md` and `docs/claude/test-catalog.md`. No deploy script or check file changed.
+
+**Verified**
+- `deploy/tests/runbook-test.sh`: exit 0, about 1 s, `288612 bytes (limit 350000); 7 archive files; 222 relative links checked; 0 failures`, `runbook-test: all passed`.
+- `deploy/tests/run.sh`: exit 0, 488 s, `166 passed, 0 failed, of 166 cases`.
+- `deploy/tests/mutate.sh`: exit 0, 822 s, `Every mutation was caught.`
+- `.github/scripts/tests/mutations-needed-test.sh`: exit 0, `18 cases, 0 failed`. ShellCheck 0.11.0 on the deploy scripts and tests: exit 0.
+- No loss: the developer's proof against `6ba2771` (86 whole sections moved: 74 identical by SHA-256, 12 differing only in link targets; none missing or duplicated). A separate line check found only 9 old lines changed, all plain references turned into links.
+- `scripts/check-forbidden-names.sh`: exit 0.
+- Strict review: APPROVED, no blocker; a short review that did not reread the archive files.
+- No backend, frontend or e2e run: no code and no behaviour change.
+
+**Open**
+- `CLAUDE.md`'s "Where to look" does not name the archive yet.
+- Older entries of this log that link to moved anchors no longer resolve. Some script and config comments still name moved checklists.
+- Review minors: the link check does not handle closing-`#` or Setext headings, and skips targets holding a space or `)`. The revisions archive's file name carries an end date that later moves will outgrow.
+- Seen, not fixed: the second "Production now" block still says the app runs `2ba4902`; there is no block for the HIST-2 or HIST-3 deploys; the 2026-11-25 row lacks its closing pipe.
+- Not pushed.
+
 ## 2026-12-02 · Step 12's fourth run recorded (Import up to 2026-11-30)
 
 Committed as `docs: step 12's fourth run (Import up to 2026-11-30), D-1444–D-1446`, the commit that adds this entry.

@@ -29,5 +29,6 @@ Elsewhere in the repository:
 - [../change_log.mdx](../change_log.mdx): every task, newest first: what changed, how it was verified, what is open.
 - [../deploy/RUNBOOK.md](../deploy/RUNBOOK.md): production's procedures, the deployed revisions and the deploy
   checklists.
+- [runbook-archive/](runbook-archive/): the runbook's deployed checklists and older history (D-1447).
 - [../e2e/README.md](../e2e/README.md): the end-to-end suite.
 - [../CLAUDE.md](../CLAUDE.md): the rules for the agent that works on this repository, and a detailed project map.

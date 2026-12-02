@@ -133,7 +133,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -x
           deploy/deploy.sh deploy/rollback.sh deploy/common.sh
-          deploy/tests/run.sh deploy/tests/mutate.sh deploy/tests/stubs/*
+          deploy/tests/run.sh deploy/tests/mutate.sh deploy/tests/runbook-test.sh deploy/tests/stubs/*
           .github/scripts/check-web-image.sh .github/scripts/tests/check-web-image-test.sh .github/scripts/tests/stubs/*
           .github/scripts/monitor.sh .github/scripts/tests/monitor-test.sh
           .github/scripts/mutations-needed.sh .github/scripts/tests/mutations-needed-test.sh
@@ -141,6 +141,10 @@ jobs:
       # Against stubs of docker, systemctl, pg-restore-test, curl and install, in a temp folder: no container, no network.
       - name: Tests
         run: deploy/tests/run.sh
+
+      # D-1449: deploy/RUNBOOK.md under 350,000 bytes, and its links and its archive's resolve. On every run.
+      - name: Runbook tests
+        run: deploy/tests/runbook-test.sh
 
       # The helper that decides whether the mutations run (D-1207), tested against a temp git repository: no network.
       - name: Mutations-needed tests

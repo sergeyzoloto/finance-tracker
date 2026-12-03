@@ -624,6 +624,17 @@ mutation "db-image reads postgres's whole log, not since its start" \
 mutation "db-image doesn't check the server's version" \
   '  [ "$(pg_sql_version "$out")" = "$new_major.$new_minor" ] || fail "the server says' '  true || fail "the server says' \
   db_image_fails_on_a_wrong_server_version
+# D-1455: run's step 4.3 lets record_versions grow, and nothing else.
+mutation "run stops on record_versions growth (the D-1455 rule removed)" \
+  '  ((10#$after > 10#$before)) || return 1' '  return 1' \
+  run_passes_on_record_versions_growth
+mutation "run lets record_versions decrease" \
+  '  ((10#$after > 10#$before)) || return 1' '  :' \
+  run_fails_on_record_versions_decrease
+mutation "run ignores other numbers when record_versions grew" \
+  $'  cmp -s <(grep -v \'^record_versions=\' "$1") <(grep -v \'^record_versions=\' "$2") || return 1\n' '' \
+  run_fails_on_growth_with_another_difference
+
 mutation "db-image ignores other numbers" \
   '    fail "the numbers differ from preflight'"'"'s ($RUN_DIR/numbers.diff); a user'"'"'s entry during the upgrade shows up here too, so judge before going back"' '    say ignored' \
   db_image_fails_on_other_numbers

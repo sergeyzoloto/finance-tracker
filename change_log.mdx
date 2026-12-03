@@ -3,6 +3,30 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-03 · `deploy.sh run` no longer stops on `record_versions` growth alone (D-1455)
+
+Committed as `ops: run's step 4.3 lets record_versions alone grow, D-1455`, the commit that adds this entry.
+
+**Changes**
+- `deploy/deploy.sh`, `run`'s step 4.3: if the one difference is that `record_versions` grew, it prints the diff and the amount and goes on, and the summary says so. A decrease or any other difference stops as before.
+- `db-image` (no api restart, so no baseline job) and `switch` (restarts the same image, so growth is not expected) are unchanged, each now with a case that shows growth still stops it.
+- Five cases in `deploy/tests/run.sh`, three mutations in `deploy/tests/mutate.sh`; the runbook's step table row 4.3, "When it stops" and "Production now"; D-1455, a proposal for the owner to confirm.
+
+**Verified**
+- `deploy/tests/run.sh`: exit 0, `171 passed, 0 failed, of 171 cases`.
+- `deploy/tests/mutate.sh`: exit 0, `Every mutation was caught.` (152 caught; the three new ones each by its own case, among them the rule removed, caught by `run_passes_on_record_versions_growth`).
+- `deploy/tests/runbook-test.sh`: exit 0, `292938 bytes (limit 350000); 8 archive files; 226 relative links checked; 0 failures`.
+- ShellCheck 0.11.0: exit 0. `.github/scripts/tests/mutations-needed-test.sh`: exit 0, `18 cases, 0 failed`. `.github/scripts/tests/monitor-test.sh`: exit 0, `10 passed, 0 failed`.
+- `scripts/check-forbidden-names.sh`: exit 0.
+- Strict review: first REJECTED for want of the test results (no code blocker), with four minors, all fixed; then APPROVED.
+- No backend, frontend or e2e run: no application code and no behaviour of the app changed.
+
+**Open**
+- D-1455 awaits the owner's confirmation.
+- A `run` executes the script the clone had before its merge: this takes effect from the deploy after the one that brings it.
+- The script can't tell the baseline job's versions from a user's: a write that adds only versions passes step 4.3.
+- Not pushed.
+
 ## 2026-12-02 · Record of the HIST-4 deploy
 
 Committed as `docs: record the HIST-4 deploy of 17d584f, fix HIST-4.expected, D-1450–D-1454`, the commit that adds this entry.

@@ -188,6 +188,8 @@ Amended on 2026-12-02 with the runbook's archive: new D-1447 to D-1449 (the mana
 
 Amended on 2026-12-02 with the HIST-4 deploy's record: new D-1450 to D-1454.
 
+Amended on 2026-12-03 with D-1455: `run`'s step 4.3 and the growth of `record_versions`.
+
 ## Background
 The app is a personal finance tracker with double-entry bookkeeping: React SPA, Spring Boot BFF (confidential Keycloak client finance-tracker, tokens server-side), PostgreSQL with Flyway, deployed at https://app.finance-nl.com. Today every owned row belongs to one user (user_id = Keycloak sub), access to another user's object returns 404, and DataIsolationApiTests fails when an endpoint is not covered by an isolation check (since F2a; before, it failed only for an endpoint missing from a hand-kept list). OwnedRepository leaves out unscoped methods but does not stop unscoped native SQL, and ten classes use JdbcClient. There is no ledgers table today; a user's ledger is the set of rows keyed by their sub. Migration V5 introduces the ledger and membership tables. The existing SharedExpense entry kind splits an expense by user_settings.default_share_ratio and posts the partner's part to the FAMILY_DEBT liability ("Debt to family budget"); the partner is not a user.
 
@@ -1752,6 +1754,7 @@ Added in OPS-3 (2026-10-26; decided by the PM, as OPS-3's task states them)
 - D-1452 (PM). `finish` was not run after the stop, as the script says. The stage's checks, the after-dump and the end-to-end suite were done by hand, then `deploy.sh adopt` recorded `17d584f` as the last good deploy (as on 2026-11-23 after a failed finish).
 - D-1453 (PM). `deploy/checks/HIST-4.expected` was written at V24 and still expected Flyway 24 after V25 and V26 came. Its first line now expects 26; `HIST-4.sql` is unchanged. Until the next deploy the server's clone keeps the old file, so `verify HIST-4` there prints that one difference.
 - D-1454 (PM, a follow-up, not built). `deploy.sh run`'s step 4.3 must not stop on the growth of `record_versions` that the baseline job causes. A separate task.
+- D-1455 (proposal of the developer and the manager, for the owner to confirm; builds D-1454). In `deploy.sh run`'s step 4.3, when the only difference between the numbers before and after is that `record_versions` grew, the diff and the amount are printed as information and the run goes on. A decrease, or any other key's difference, stops as before. The script doesn't attribute the new versions: a user's write that adds only versions passes too. `db-image` keeps stopping (it doesn't restart the api, so no baseline job runs), and so does `switch` (it restarts the same image, whose baseline has run at an earlier start, so growth there is not expected; the baseline job does run again, and if it writes, the operator judges it as any difference). In effect from the deploy after the one that brings it.
 
 ## Planned stages
 - F1: analysis and ADR 0003 (done).

@@ -719,6 +719,42 @@ case_fail_numbers_differ() {
   check "the diff printed" out_has "> users=3"
 }
 
+# D-1455: run's step 4.3 and record_versions. versions_numbers BEFORE AFTER: both reads of the numbers, with the line.
+versions_numbers() {
+  { numbers 0; echo "record_versions=$1"; } >"$STUB_STATE/fixtures/numbers"
+  { numbers 0; echo "record_versions=$2"; } >"$STUB_STATE/fixtures/numbers.2"
+}
+
+case_run_passes_on_record_versions_growth() {
+  setup_case
+  new_target
+  versions_numbers 20993 21129
+  deploy_e
+  check "exit code 0" rc_is 0
+  check "the diff printed, labelled first" in_order_file "$C/out" "For information, record_versions alone grew:" "> record_versions=21129"
+  check "the amount printed" out_has "record_versions grew by 136, every other number the same: information, not a stop (D-1455)"
+  check "the summary says it" file_has "$(latest_run)/summary.txt" "the same before and after but record_versions, which grew by 136 (D-1455)"
+}
+
+case_run_fails_on_record_versions_decrease() {
+  setup_case
+  new_target
+  versions_numbers 21129 20993
+  deploy_e
+  failed_after_merge "the numbers differ from preflight's"
+  check "no growth called information" out_lacks "information, not a stop"
+}
+
+case_run_fails_on_growth_with_another_difference() {
+  setup_case
+  new_target
+  versions_numbers 20993 21129
+  sed -i 's/^users=2$/users=3/' "$STUB_STATE/fixtures/numbers.2"
+  deploy_e
+  failed_after_merge "the numbers differ from preflight's"
+  check "no growth called information" out_lacks "information, not a stop"
+}
+
 case_fail_stage_diff() {
   setup_case
   new_target
@@ -2100,6 +2136,19 @@ case_rollback_reports_a_failing_page() {
 }
 
 # switch's confirmation: 200 for on (F7's said "202"), 404 for off; step 1.6 prints the numbers, as run's 1.7 does.
+# D-1455 is run's alone: a switch restarts the same image, so growth is not expected; the operator judges it.
+case_switch_fails_on_record_versions_growth() {
+  local done_so_far
+  switch_ready
+  done_so_far=$(cat "$STUB_STATE/count-numbers")
+  { numbers 0; echo "record_versions=10"; } >"$STUB_STATE/fixtures/numbers"
+  { numbers 0; echo "record_versions=11"; } >"$STUB_STATE/fixtures/numbers.$((done_so_far + 2))"
+  type_at_terminal "SWITCH ON"
+  run_deploy switch on
+  check "exit code not 0" rc_not
+  check "stops on the numbers" out_has "the numbers differ from before the switch"
+}
+
 case_switch_says_200_and_prints_the_numbers() {
   switch_ready
   type_at_terminal "SWITCH ON"
@@ -3871,6 +3920,16 @@ case_db_image_ignores_lines_from_before_its_start() {
   check "the old line isn't shown" out_lacks "an old line, before the recreate"
 }
 
+# D-1455 is run's alone: db-image doesn't restart the api, so no baseline job runs.
+case_db_image_fails_on_record_versions_growth() {
+  db_setup
+  db_target pin
+  { numbers 0; echo "record_versions=10"; } >"$STUB_STATE/fixtures/numbers.1"
+  { numbers 0; echo "record_versions=11"; } >"$STUB_STATE/fixtures/numbers.2"
+  run_db_image
+  db_failed_after_merge "the numbers differ from preflight's"
+}
+
 case_db_image_fails_on_other_numbers() {
   db_setup
   db_target pin
@@ -3995,6 +4054,7 @@ CASES=(
   refuse_stage_files_missing refuse_restore_test_fails refuse_tool_missing refuse_without_terminal
   wrong_confirmation
   fail_never_healthy fail_flyway_below fail_switch_line_missing fail_switch_line_wrong fail_numbers_differ
+  run_passes_on_record_versions_growth run_fails_on_record_versions_decrease run_fails_on_growth_with_another_difference
   fail_stage_diff fail_second_restore_test
   repeat_after_failure
   conf_changed conf_unchanged
@@ -4017,7 +4077,7 @@ CASES=(
   step_1_3_says_push_first
   f6b_run_on_production_state f6c_scripts_on_production_state finish_after_the_f6c_run
   run_fails_on_a_page finish_records_failed_pages_without_asking merged_files_land_644
-  rollback_reports_a_failing_page switch_says_200_and_prints_the_numbers
+  rollback_reports_a_failing_page switch_says_200_and_prints_the_numbers switch_fails_on_record_versions_growth
   large_pages_pass switch_on_refuses_on_a_failed_page switch_off_goes_on_despite_a_failed_page
   dumps_in_the_same_minute dump_overwritten_in_place preserved_dump_changed
   same_content_new_id last_good_id_differs_same_content different_content identity_unavailable old_format_state
@@ -4063,7 +4123,7 @@ CASES=(
   db_image_fails_on_a_wrong_server_version
   db_image_fails_on_an_error_in_postgres_log
   db_image_ignores_lines_from_before_its_start
-  db_image_fails_on_other_numbers
+  db_image_fails_on_record_versions_growth db_image_fails_on_other_numbers
   db_image_fails_on_flyway_below
   db_image_fails_on_a_failed_page
   db_image_fails_when_the_after_restore_test_fails

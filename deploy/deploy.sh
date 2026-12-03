@@ -326,6 +326,20 @@ restore_test() {
   printf -v "RESTORE_$1" '%s' "PASS ($checks)"
 }
 
+# record_versions_growth BEFORE AFTER (D-1455): prints by how much record_versions grew and returns 0, only when that
+# growth is the one difference between the two numbers files; returns 1 otherwise (a decrease, any other key's
+# difference, a missing or repeated record_versions line). The new api's history baseline job (HistoryJobs) writes
+# versions after its start for records that have none or a stale one. For run's step 4.3 only.
+record_versions_growth() {
+  local before after
+  before=$(sed -n 's/^record_versions=//p' "$1")
+  after=$(sed -n 's/^record_versions=//p' "$2")
+  [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]] || return 1
+  ((10#$after > 10#$before)) || return 1
+  cmp -s <(grep -v '^record_versions=' "$1") <(grep -v '^record_versions=' "$2") || return 1
+  echo "$((10#$after - 10#$before))"
+}
+
 # restore_test_after: step 4.6's restore test, with one retry (D-1073). The api's history baseline job (HIST-1, V19)
 # writes versions for a minute or so after the api starts; a dump taken while it runs restores with other counts than
 # the production database it is compared with, and the test FAILs although nothing is wrong (HIST-1's deploy:
@@ -586,7 +600,7 @@ preflight_shutdown() {
 }
 
 cmd_run() {
-  local arg=$1 api_now web_now expected row version success api_log out
+  local arg=$1 api_now web_now expected row version success api_log out numbers_verdict numbers_summary grew
   STAGE=$2
   [[ $arg =~ ^[0-9a-f]{7,40}$ ]] || usage
   [[ $STAGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage
@@ -803,12 +817,20 @@ cmd_run() {
 
   heading "4.3 Postflight: the numbers after"
   sql_file "$RUN_DIR/numbers.sql" >"$RUN_DIR/numbers-after.txt" || fail "numbers.sql failed"
+  numbers_verdict="The same numbers"
+  numbers_summary="the same before and after"
   if ! diff "$RUN_DIR/numbers-before.txt" "$RUN_DIR/numbers-after.txt" >"$RUN_DIR/numbers.diff"; then
+    if ! grew=$(record_versions_growth "$RUN_DIR/numbers-before.txt" "$RUN_DIR/numbers-after.txt"); then
+      cat "$RUN_DIR/numbers.diff"
+      fail "the numbers differ from preflight's ($RUN_DIR/numbers.diff); a user's sign-in or entry during the deploy shows up here too, so judge before rolling back"
+    fi
+    say "For information, record_versions alone grew:"
     cat "$RUN_DIR/numbers.diff"
-    fail "the numbers differ from preflight's ($RUN_DIR/numbers.diff); a user's sign-in or entry during the deploy shows up here too, so judge before rolling back"
+    numbers_verdict="record_versions grew by $grew, every other number the same: information, not a stop (D-1455)"
+    numbers_summary="the same before and after but record_versions, which grew by $grew (D-1455)"
   fi
-  NUMBERS_LINE="the same before and after ($(paste -sd ' ' "$RUN_DIR/numbers-after.txt" | sed 's/ /, /g'))"
-  say "The same numbers"
+  NUMBERS_LINE="$numbers_summary ($(paste -sd ' ' "$RUN_DIR/numbers-after.txt" | sed 's/ /, /g'))"
+  say "$numbers_verdict"
 
   heading "4.4 Postflight: the stage's checks ($STAGE)"
   # The copies of ${SHA:0:7}'s files that preflight checked.

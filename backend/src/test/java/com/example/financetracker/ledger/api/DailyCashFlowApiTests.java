@@ -3,13 +3,19 @@ package com.example.financetracker.ledger.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.example.financetracker.TestClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -27,6 +33,9 @@ class DailyCashFlowApiTests extends FamilyApiTest {
     private static final String SEPTEMBER = "from=2026-09-01&to=2026-09-30";
     private static final List<String> SCOPES = List.of("", "&scope=ALL", "&scope=PERSONAL", "&scope=FAMILY",
             "&scope=FAMILY_MINE", "&scope=FAMILY_OTHERS");
+
+    @Autowired
+    private TestClock clock;
 
     @BeforeEach
     void september() throws IOException {
@@ -168,10 +177,28 @@ class DailyCashFlowApiTests extends FamilyApiTest {
 
     /**
      * The demo's 36 months in EUR and USD with its family budget (D-689): the days against the months in both shapes,
-     * a calendar year at a time, since the daily report takes at most 366 days.
+     * a calendar year at a time, since the daily report takes at most 366 days. On the real day and on fixed ones: a
+     * chunk can lack one payer's family records, or all of them (December 2023 loaded on 2026-12-03, and from 12-11 to
+     * 12-27, the first chunk), as {@code DemoFamilyTests} shows; so the family scopes are positive over the whole
+     * window. The personal ones are positive in every chunk, as {@code DemoLedgerTests} shows for every day of five
+     * years. The fixed days are two in that gap and the days just before and after it.
      */
     @Test
     void theDemosDaysAddUpToItsMonths() throws IOException {
+        try {
+            theDemosDaysAddUpToItsMonthsOn(null);
+            for (String day : List.of("2026-12-02", "2026-12-03", "2026-12-15", "2026-12-28")) {
+                theDemosDaysAddUpToItsMonthsOn(Instant.parse(day + "T12:00:00Z"));
+            }
+        } finally {
+            clock.reset();
+        }
+    }
+
+    private void theDemosDaysAddUpToItsMonthsOn(Instant moment) throws IOException {
+        if (moment != null) {
+            clock.set(moment, ZoneOffset.UTC);
+        }
         String user = newUser();
         // Long before the demo starts, as DemoDataApiTests, so that every dollar amount has a rate.
         ok(post(user, "/api/rates/manual", """
@@ -179,13 +206,20 @@ class DailyCashFlowApiTests extends FamilyApiTest {
         JsonNode demo = ok(post(user, "/api/demo-data", null));
         LocalDate first = LocalDate.parse(demo.get("from").asText());
         LocalDate last = LocalDate.parse(demo.get("to").asText());
+        Map<String, Integer> familyRows = new TreeMap<>();
         for (int year = first.getYear(); year <= last.getYear(); year++) {
             String from = (year == first.getYear() ? first : LocalDate.of(year, 1, 1)).toString();
             String to = (year == last.getYear() ? last : LocalDate.of(year, 12, 31)).toString();
             for (String scope : List.of("", "&scope=PERSONAL", "&scope=FAMILY", "&scope=FAMILY_MINE",
                     "&scope=FAMILY_OTHERS")) {
-                assertThat(checkDailyCashFlow(user, from, to, scope)).as("%s to %s %s", from, to, scope)
-                        .isPositive();
+                int rows = checkDailyCashFlow(user, from, to, scope);
+                String what = "%s to %s %s, on %s".formatted(from, to, scope, moment == null ? "today" : moment);
+                if (scope.startsWith("&scope=FAMILY")) {
+                    assertThat(rows).as(what).isNotNegative();
+                    familyRows.merge(scope, rows, Integer::sum);
+                } else {
+                    assertThat(rows).as(what).isPositive();
+                }
             }
             JsonNode inBase = ok(get(user, "/api/reports/daily-cash-flow?from=%s&to=%s&currency=BASE"
                     .formatted(from, to)));
@@ -193,6 +227,9 @@ class DailyCashFlowApiTests extends FamilyApiTest {
             assertThat(inBase.get("rows").findValuesAsText("day")).allMatch(day -> day.compareTo(from) >= 0
                     && day.compareTo(to) <= 0);
         }
+        assertThat(familyRows).as("the family scopes over the whole window, on %s", moment)
+                .containsOnlyKeys("&scope=FAMILY", "&scope=FAMILY_MINE", "&scope=FAMILY_OTHERS")
+                .allSatisfy((scope, rows) -> assertThat(rows).as(scope).isPositive());
     }
 
     /** The user's September daily rows as "day CODE CURRENCY total", in the report's order. */

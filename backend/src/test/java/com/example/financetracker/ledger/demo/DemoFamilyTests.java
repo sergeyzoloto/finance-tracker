@@ -55,6 +55,43 @@ class DemoFamilyTests {
         }
     }
 
+    /**
+     * What the demo guarantees of a calendar-year chunk of its days (the daily cash flow test's): the whole window
+     * holds records of both payers, but a chunk may lack one payer's, or all records. The monthly records sit a few
+     * days before the same day of an earlier month: loaded on 2026-12-03 the first chunk, December 2023, has Sam's
+     * records but none of the user's; from 12-11 to 12-27 it has none at all; and a last chunk of January 1st or 2nd
+     * may be empty. Every other chunk holds records.
+     */
+    @Test
+    void aCalendarYearChunkMayLackOnePayerOrEvenAllRecordsOnlyAtTheEdges() {
+        for (LocalDate today = LocalDate.of(2025, 1, 1); today.isBefore(AFTER_LAST); today = today.plusDays(1)) {
+            LocalDate start = DemoLedger.firstDay(today);
+            DemoFamily.Plan plan = DemoFamily.plan(start, today);
+            assertThat(plan.records()).extracting(DemoFamily.Record::payer).as("loaded on %s", today)
+                    .contains(DemoFamily.Who.YOU, DemoFamily.Who.PARTNER);
+            for (int year = start.getYear(); year <= today.getYear(); year++) {
+                LocalDate from = year == start.getYear() ? start : LocalDate.of(year, 1, 1);
+                LocalDate to = year == today.getYear() ? today : LocalDate.of(year, 12, 31);
+                List<DemoFamily.Record> chunk = plan.records().stream()
+                        .filter(r -> !r.date().isBefore(from) && !r.date().isAfter(to)).toList();
+                boolean firstDecember = year == start.getYear() && start.getMonthValue() == 12;
+                boolean lastNewYear = year == today.getYear() && today.getDayOfYear() <= 2;
+                if (!firstDecember && !lastNewYear) {
+                    assertThat(chunk).as("%s to %s, loaded on %s", from, to, today).isNotEmpty();
+                }
+            }
+        }
+        LocalDate loadDay = LocalDate.of(2026, 12, 3);
+        LocalDate start = DemoLedger.firstDay(loadDay);
+        assertThat(start).isEqualTo(LocalDate.of(2023, 12, 1));
+        assertThat(DemoFamily.plan(start, loadDay).records()).filteredOn(r -> r.date().getYear() == 2023)
+                .extracting(DemoFamily.Record::payer).containsOnly(DemoFamily.Who.PARTNER);
+        for (LocalDate day = LocalDate.of(2026, 12, 11); !day.isAfter(LocalDate.of(2026, 12, 27)); day = day.plusDays(1)) {
+            assertThat(DemoFamily.plan(DemoLedger.firstDay(day), day).records())
+                    .filteredOn(r -> r.date().getYear() == 2023).as("loaded on %s", day).isEmpty();
+        }
+    }
+
     @Test
     void isTheSamePlanForTheSameDay() {
         for (LocalDate today : List.of(LocalDate.of(2026, 11, 13), LocalDate.of(2028, 2, 29),

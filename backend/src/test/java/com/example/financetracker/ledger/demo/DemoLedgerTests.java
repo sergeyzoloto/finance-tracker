@@ -99,6 +99,31 @@ class DemoLedgerTests {
     }
 
     /**
+     * What the daily cash flow test relies on: in every calendar-year chunk of the demo's days (its first day to the
+     * year's end, whole years, the year's start to today), on every day it is loaded, there is a categorized entry,
+     * and one in a category the demo family does not take over (D-11), so that the report's "" and PERSONAL scopes
+     * have rows in every chunk. (The family scopes may not: {@code DemoFamilyTests}.)
+     */
+    @Test
+    void everyCalendarYearChunkHasACategorizedEntryAndOneOutsideTheFamilyCategories() {
+        for (LocalDate today = LocalDate.of(2025, 1, 1); today.isBefore(AFTER_LAST); today = today.plusDays(1)) {
+            List<EntryCommand> entries = DemoLedger.entries(today, chart);
+            LocalDate start = DemoLedger.firstDay(today);
+            for (int year = start.getYear(); year <= today.getYear(); year++) {
+                LocalDate from = year == start.getYear() ? start : LocalDate.of(year, 1, 1);
+                LocalDate to = year == today.getYear() ? today : LocalDate.of(year, 12, 31);
+                List<String> codes = entries.stream().filter(e -> !e.entryDate().isBefore(from)
+                        && !e.entryDate().isAfter(to)).flatMap(e -> e.postings(chart.context()).stream())
+                        .filter(p -> p.categoryId() != null).map(p -> chart.categories().get(p.categoryId()).code())
+                        .toList();
+                assertThat(codes).as("%s to %s, loaded on %s", from, to, today).isNotEmpty();
+                assertThat(codes).as("%s to %s outside the family's, loaded on %s", from, to, today)
+                        .anyMatch(code -> !DemoFamily.CATEGORIES.contains(code));
+            }
+        }
+    }
+
+    /**
      * Monthly entries land once in every month the ledger covers in full, even when loaded on the 31st, and so in
      * every month of the two calendar years before the load day's year (D-689).
      */

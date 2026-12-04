@@ -3,6 +3,27 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-04 · The demo's daily cash flow test passes on every date (D-1456)
+
+Committed as `test: the demo daily cash flow test passes on every date, D-1456`, the commit that adds this entry.
+
+**Changes**
+- `DailyCashFlowApiTests.theDemosDaysAddUpToItsMonths` failed when the demo was loaded from 3 to 27 December, each year. The demo's first calendar year is then only December, and it can hold no records from the user (3 to 10 December) or none at all (11 to 27 December). Reproduced through `TestClock`: it failed on 2026-12-03, 12-11, 12-27 and on the real clock (2026-12-04). The old per-year assertions passed on 2026-12-02 and 12-28 (those two runs exited 1 only because of a temporary change, since reverted).
+- The test now runs on the real clock and on 2026-12-02, 12-03, 12-15 and 12-28 (clock reset in `finally`). The family scopes must have rows over the whole window, and at least none in each year. The all-scopes and `PERSONAL` views must still have rows in every year.
+- `DemoFamilyTests.aCalendarYearChunkMayLackOnePayerOrEvenAllRecordsOnlyAtTheEdges`: every load day from 2025 through 2029. Both payers appear in the plan, and every calendar year holds records except a first one that starts in December or a last one of 1 or 2 January. The cases on 2026-12-03 and 12-11 to 12-27 are checked exactly.
+- `DemoLedgerTests.everyCalendarYearChunkHasACategorizedEntryAndOneOutsideTheFamilyCategories`: the same days, and the reason the personal views have rows in every year.
+- D-1456 in `docs/family-budget/requirements.md`; `docs/claude/test-catalog.md`. Production code is unchanged; the demo is unchanged.
+
+**Verified**
+- `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1 -Dtest=DemoFamilyTests,DemoLedgerTests,DailyCashFlowApiTests,DemoDataApiTests,FamilyCountersApiTests,DemoRoundTripApiTests` (after the review's minor fixes): exit 0, `Tests run: 30, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: exit 0, `Tests run: 1123, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 544 s (before the review's minor fixes to comments, the order of the test days and a variable name).
+- Checked for the same problem: `DemoDataApiTests`, `FamilySwitchOffApiTests`, `UserTimeZoneApiTests` and `TodayApiTests` use a fixed clock; `DemoRoundTripApiTests` uses the demo's last month only; `FamilyCountersApiTests`, `UserDataApiTests`, `DataIsolationApiTests`, `HistoryApiTests` and `FamilyCategoryApiTests` make no date-dependent assertions.
+- `scripts/check-forbidden-names.sh`: exit 0. Strict review: APPROVED, four minors, all fixed.
+- No e2e run: only backend test code changed.
+
+**Open**
+- D-1456 awaits the owner's confirmation. Not pushed.
+
 ## 2026-12-03 · `deploy.sh run` no longer stops on `record_versions` growth alone (D-1455)
 
 Committed as `ops: run's step 4.3 lets record_versions alone grow, D-1455`, the commit that adds this entry.

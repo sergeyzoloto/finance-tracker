@@ -269,6 +269,23 @@ class FamilySwitchOffApiTests extends LedgerApiTest {
                 + "AND kind = 'SNAPSHOT_CREATED'").param(user).query(Boolean.class).single()).isFalse();
     }
 
+    /** HIST-5 part a (D-1466): a family budget's snapshot routes answer 404 for its member, writing nothing. */
+    @Test
+    void theFamilySnapshotRoutesAnswer404ForAMember() throws IOException {
+        long family = jdbc.sql("""
+                INSERT INTO ledger (type, name, base_currency, split_rule, start_date)
+                VALUES ('SHARED', 'Home', 'EUR', 'EQUAL', DATE '2024-01-01') RETURNING id""").query(Long.class).single();
+        join(family, user, "Owner", "OWNER", java.time.LocalDate.of(2024, 1, 1));
+        String base = "/api/family-ledgers/" + family + "/snapshots";
+        assertThat(post(user, base, "{}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(get(user, base)).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(get(user, base + "/1")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(post(user, base + "/1/restore-preview", "{}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(post(user, base + "/1/restore", "{}")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = ?").param(family).query(Long.class)
+                .single()).isZero();
+    }
+
     /**
      * HIST-4 part b (D-1351): with the switch off, even a snapshot with a family row (taken while it was on) previews and
      * restores as a personal one: no family field, atRevisions with the personal ledger alone.

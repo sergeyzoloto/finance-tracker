@@ -357,7 +357,7 @@ class RestorePreviewApiTests extends FamilyApiTest {
         assertThat(post(alice, "/api/history/NOPE/1/versions/1/restore-preview", "{}"))
                 .hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(code(post(alice, uri + "/snapshots/" + snapshot + "/restore-preview", "{}"),
-                HttpStatus.CONFLICT)).isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
+                HttpStatus.CONFLICT)).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
         // Part d-2 (D-1385): a family record not in one of his budgets answers as missing; a family category has none.
         assertThat(post(alice, "/api/history/FAMILY_RECORD/1/versions/1/restore-preview", "{}"))
                 .hasStatus(HttpStatus.NOT_FOUND);

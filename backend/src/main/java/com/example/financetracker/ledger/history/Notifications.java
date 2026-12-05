@@ -19,8 +19,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class Notifications {
 
-    /** A notification's kind (V20's CHECK, FAMILY_RESTORED since V25). */
-    public enum Kind { FAMILY_CHANGES, FAMILY_IMPORTED, MEMBER_JOINED, MEMBER_LEFT, SEAT_CLAIMED, FAMILY_RESTORED }
+    /** A notification's kind (V20's CHECK, FAMILY_RESTORED since V25, FAMILY_SNAPSHOT_CREATED since V27). */
+    public enum Kind {
+        FAMILY_CHANGES, FAMILY_IMPORTED, MEMBER_JOINED, MEMBER_LEFT, SEAT_CLAIMED, FAMILY_RESTORED,
+        FAMILY_SNAPSHOT_CREATED
+    }
 
     /** @param name the member's name now, "Former member" for a FORMER or missing one */
     public record Author(Long memberId, String name) {
@@ -127,6 +130,17 @@ public class Notifications {
                 SELECT :ledgerId, r.id, :kind, :author, :revision, :revision, :count FROM (%s) r""".formatted(RECIPIENTS))
                 .param("ledgerId", ledgerId).param("kind", Kind.FAMILY_RESTORED.name()).param("actor", restorer)
                 .param("author", restorer).param("revision", revision).param("count", written).update();
+    }
+
+    /**
+     * After a member took a snapshot of the family budget (HIST-5 part a, D-1464), in its transaction:
+     * FAMILY_SNAPSHOT_CREATED at the snapshot's revision to every other ACTIVE member with an account, never the maker.
+     * Accepting doesn't mark it read: it names no change.
+     */
+    public void snapshotCreated(long ledgerId, long maker, long revision) {
+        if (familyOn) {
+            insert(ledgerId, Kind.FAMILY_SNAPSHOT_CREATED, maker, maker, revision);
+        }
     }
 
     /**

@@ -162,6 +162,8 @@ psql_call() {
       *"p.counterparty_id IS NOT NULL"*) f=$(next_fixture family_credit_payments) ;;
       # rollback.sh's count of the notifications an image before V25 can't read (HIST-4 part c, D-1370).
       *"kind = 'FAMILY_RESTORED'"*) f=$(next_fixture family_restored_notifications) ;;
+      # rollback.sh's count of the notifications an image before V27 can't read (HIST-5 part a, D-1469).
+      *"kind = 'FAMILY_SNAPSHOT_CREATED'"*) f=$(next_fixture family_snapshot_notifications) ;;
       *app.family_record*) f=$(next_fixture family_records) ;;
       *) echo "docker stub: unknown query: $args" >&2; exit 99 ;;
     esac

@@ -23,6 +23,7 @@ public final class NotificationText {
             case "MEMBER_LEFT" -> who + " left the family budget";
             case "SEAT_CLAIMED" -> who + " took their place in the family budget";
             case "FAMILY_RESTORED" -> who + " restored their records in the family budget";
+            case "FAMILY_SNAPSHOT_CREATED" -> who + " took a snapshot of the family budget";
             default -> throw new IllegalArgumentException("Unknown notification kind " + kind);
         };
     }

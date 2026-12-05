@@ -3,6 +3,30 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-05 · HIST-5a: family-budget snapshots, create and list (D-1457 to D-1469)
+
+Committed as `feat(history): family-budget snapshots, create and paged list, ADR 0006 HIST-5 amendment (HIST-5a, D-1461–D-1469)`, the commit that adds this entry.
+
+**Changes**
+- ADR 0006 section 16 (HIST-5) and an amendment under section 9. It records the owner's D-1457, D-1458, D-1459 and D-1461 (D-1460 not used); D-1457 supersedes the owners-only rule D-1015/D-1030 for HIST-5. It also covers the data model, visibility (current members only), membership changes, the restore flow for HIST-5b/5c, and open questions for the owner.
+- Manager decisions: D-1462 a family snapshot is a `snapshot` row on the family ledger's id, with no `snapshot_ledger` rows; D-1463 V27 only widens `notification_kind_check` with `FAMILY_SNAPSHOT_CREATED`; D-1464 create (optional name of 1 to 80 characters, default date and time, cap of 1000 per budget, history check, works with acceptance on or off); D-1465 paged list and a get of one snapshot; D-1466 404 with the family switch off, for a non-member and for a former member; D-1467 family restore preview and restore answer 409 `FAMILY_RESTORE_UNSUPPORTED`; D-1468 separate family methods in `SnapshotService`; D-1469 `deploy/rollback.sh` refuses going below V27 while a `FAMILY_SNAPSHOT_CREATED` notification exists (the previous image answers 500 on that kind), like D-1370.
+- `POST /api/family-ledgers/{ledgerId}/snapshots` (201), `GET .../snapshots?page=&size=`, `GET .../snapshots/{id}`; a `SNAPSHOT_CREATED` event in the budget's Activity; a `FAMILY_SNAPSHOT_CREATED` notification to every other member.
+- `V27__family_snapshot_notification.sql`, `deploy/checks/HIST-5.sql` and `HIST-5.expected`, the guard's stub fixture, `run.sh` case and `mutate.sh` mutations, `docs/claude/backend-map.md`. `deploy/RUNBOOK.md` unchanged (the deploy rules ask for no entry before the batch's checklist).
+- Tests: new `FamilySnapshotApiTests`, `FamilySnapshotAcceptingApiTests`, `FamilySnapshotNotificationV27MigrationTests`; updated `SnapshotApiTests`, `BookSnapshotApiTests`, `RestoreApplyApiTests`, `RestorePreviewApiTests`, `FamilySwitchOffApiTests`, `NotificationTextTests`, `DataIsolationApiTests`, `ApiTests`, `LedgerBackfillMigrationTests`.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: first run exit 1, `Tests run: 1134, Failures: 3` (the V27 version pin, the isolation and OpenAPI endpoint lists), fixed; second run exit 0, `Tests run: 1134, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 549 s.
+- `deploy/tests/run.sh`: exit 0, 172 passed, 0 failed. `deploy/tests/mutate.sh`: exit 0, every mutation caught (155).
+- `deploy/checks/HIST-5.sql` matched its expected output in a throwaway Postgres container (migrations applied with psql; the Flyway description line was not checked against a database).
+- Strict review: APPROVED, five minors, not fixed (listed below).
+- `cd e2e && npm run e2e:local` (local stack started with `./dev.sh`; a first attempt before it was up exited 1 at sign-in): exit 0, 44 passed, 8 skipped (plus 2 passed in the setup project), Result: PASSED, 739 s. No spec added: no UI changed.
+- `cd e2e && npm run test:guards`, after it: exit 0, pass 39, fail 0, cancelled 0, skipped 0.
+
+**Open**
+- The owner's open questions in ADR 0006 section 16; D-1461 and D-1462 to D-1469 await confirmation.
+- Review minors: the cap of 1000 is soft (two creates at once may both pass, as on the personal path); `getFamily` reads the row twice; test tidy-ups in `FamilySnapshotApiTests`; HIST-5b must answer 404 for an unknown snapshot before refusing.
+- Family restore (HIST-5b) and acceptance delivery (HIST-5c). Not pushed.
+
 ## 2026-12-04 · The demo's daily cash flow test passes on every date (D-1456)
 
 Committed as `test: the demo daily cash flow test passes on every date, D-1456`, the commit that adds this entry.

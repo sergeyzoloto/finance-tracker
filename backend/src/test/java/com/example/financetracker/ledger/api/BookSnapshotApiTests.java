@@ -173,9 +173,9 @@ class BookSnapshotApiTests extends FamilyApiTest {
                 .isZero();
         assertThat(jdbc.sql("SELECT details -> 'ledgers' IS NOT NULL FROM activity_event WHERE actor_sub = ? "
                 + "AND kind = 'SNAPSHOT_CREATED'").param(carol).query(Boolean.class).single()).isFalse();
-        // The family route stays refused (D-1327).
-        assertThat(body(post(alice, uri + "/snapshots", "{}"), HttpStatus.CONFLICT).get("code").asText())
-                .isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
+        // The family route takes the budget's own snapshot since HIST-5 part a (D-1462): no snapshot_ledger row.
+        long own = body(post(alice, uri + "/snapshots", "{}"), HttpStatus.CREATED).get("id").asLong();
+        assertThat(count("SELECT count(*) FROM snapshot_ledger WHERE snapshot_id = ?", own)).isZero();
     }
 
     @Test

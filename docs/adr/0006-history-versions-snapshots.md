@@ -663,6 +663,11 @@ part of each family budget he is ACTIVE in; `FAMILY_SNAPSHOTS_UNSUPPORTED` is re
 means a snapshot of a whole family budget (all members' records), by consent; its owners-only rule (D-1015, D-1030)
 applies to HIST-5 only.
 
+Amended 2026-12-05 (HIST-5 part a, D-1457, section 16): the HIST-5 row's "owners only" is superseded. Any member of a
+family budget may take its snapshot and restore it (D-1457 supersedes D-1015 and D-1030 for HIST-5); the restore
+reaches the other members as pending changes they accept (HIST-3), and is refused while acceptance is off (D-1461).
+Part a is V27 (a notification kind only); a family snapshot is a `snapshot` row on the family ledger (D-1462).
+
 ## 10. Decisions of HIST-0 (D-998 onwards)
 
 D-998 a record is the user-visible unit (section 2.1); derived family rows are not records.
@@ -2246,3 +2251,89 @@ ones, which restores do touch); records in other currencies or paid from account
 categories created, archived or deleted (only renamed); membership changes (leaving, returning, so `recalculated`
 shares and FAMILY_MEMBER_NOT_ACTIVE, FAMILY_JOINED_AFTER, FAMILY_RECORD_FROZEN are not reached); D-1384's refusal
 (INVALID_TARGET) was not reached in the runs reported, as the accounts are seldom at zero.
+
+## 16. HIST-5: family-budget snapshots
+
+Status: design (2026-12-05); part a built (2026-12-05): create, list and get a family budget's snapshots, V27. Parts b
+(preview) and c (restore) are designed below and not built. D-1457 to D-1459 are the owner's, D-1461 is Claude's (the
+owner may change it), D-1462 to D-1468 are the manager's; the owner can overrule any of them. D-1460 is not used.
+
+### 16.0 The owner's decisions (given)
+
+- D-1457 Any member of a family budget may take its snapshot and may restore it. The restore reaches the other members as
+  pending changes they must Accept (HIST-3), never applied silently. This supersedes the owners-only rule D-1015/D-1030
+  for HIST-5 (section 9's HIST-5 row and its amendment of 2026-12-05).
+- D-1458 Restoring a family snapshot returns all records of the budget to the snapshot's state, whoever changed them;
+  shares are recalculated under the current membership and split rules.
+- D-1459 The Excel-is-source rule D-1219 applies to imported family rows after a family restore too.
+- D-1460 not used.
+- D-1461 (Claude's; the owner may change it) While the acceptance switch is off, a family restore is refused with a clear
+  error code; taking snapshots and previewing stay allowed.
+
+### 16.1 Part a as built (manager's decisions)
+
+- D-1462 (manager) Data model: a family snapshot is a `snapshot` row with `ledger_id` the family ledger's id,
+  `created_by` the maker's `ledger_member` id in that budget, kind MANUAL, and no `snapshot_ledger` rows. `snapshot` and
+  `snapshot_ledger` don't change. Book snapshots stay as they are, on the personal ledger's id.
+- D-1463 (manager) V27 only widens `notification_kind_check` (as V25 did) with `FAMILY_SNAPSHOT_CREATED`. Additive: the
+  previous image (`17d584f`) never writes the kind, but its `NotificationText` refuses a kind it doesn't know, so its
+  notification list would answer 500 for a recipient of one; `rollback.sh` refuses that rollback (D-1469). That image
+  tolerates a family `snapshot` row: it reads snapshots
+  only by the personal ledger's id (its list, get, cap count, preview and restore all filter `ledger_id` on the
+  personal scope, and refuse a family scope); "Delete all my data" deletes snapshots of the personal ledger only, and a
+  family snapshot's `created_by` has no foreign key; `delete_family_ledger` (V20) runs under the `delete-all` writer and
+  the `snapshot` row goes with the ledger by V22's cascade (`history_immutable` allows both); `release_family_memberships`
+  touches no snapshot; the integrity checks and history jobs don't read `snapshot`.
+- D-1464 (manager) Create: `POST /api/family-ledgers/{ledgerId}/snapshots`, body optional `{name}` with the personal
+  name rules (trimmed, 1 to 80, no control character, blank is "Snapshot yyyy-MM-dd HH:mm" in the caller's zone). One
+  READ COMMITTED transaction: the family ledger's row FOR SHARE, its revision read after the lock, the
+  HISTORY_INCONSISTENT check of the family counts (as D-1307), the cap of 1,000 per family ledger
+  (SNAPSHOT_LIMIT_REACHED, the race of D-1197 accepted), the insert, one SNAPSHOT_CREATED event logged with the family
+  ledger's id (so every current member sees it in Activity), and one FAMILY_SNAPSHOT_CREATED notification at the
+  snapshot's revision to each other ACTIVE member with an account. 201 with the SnapshotView (counts are the family
+  counts at the revision; no `ledgers` field). Allowed with acceptance on or off. An Accept doesn't mark the
+  notification read: it names no change.
+- D-1465 (manager) Read: `GET /api/family-ledgers/{ledgerId}/snapshots?page=0&size=50` (page at least 0, size 1 to 200),
+  newest first, the SnapshotPage of the personal list, only snapshots whose `ledger_id` is the budget's;
+  `GET /api/family-ledgers/{ledgerId}/snapshots/{id}` returns one with the family counts; another ledger's snapshot is
+  404.
+- D-1466 (manager) Access: family switch off 404 (as an unknown path); a non-member 404; a member who left 404 (only an
+  ACTIVE membership counts, `LedgerAccess.member`). Snapshots stay with the budget after membership changes; a FORMER
+  maker shows as "Former member".
+- D-1467 (manager) The restore routes `POST .../snapshots/{sid}/restore-preview` and `.../restore` answer 409
+  `FAMILY_RESTORE_UNSUPPORTED` to a member until HIST-5b (a non-member and the switch off: 404).
+  `FAMILY_SNAPSHOTS_UNSUPPORTED` is retired from the family snapshot routes; the constant stays for a family
+  category's version restore (HIST-4 part d-2), which still has none.
+- D-1468 (manager) The personal `SnapshotService` methods keep refusing a family scope; the family variants are separate
+  methods of it (`createFamily`, `listFamily`, `getFamily`), which refuse a personal scope.
+- D-1469 (manager) `deploy/rollback.sh` refuses going below V27 from a database at V27 or later while a notification of
+  kind `FAMILY_SNAPSHOT_CREATED` exists, as D-1370 does below V25 for `FAMILY_RESTORED`: counted as the read-only role,
+  the refusal names a restore from a dump taken before the first of them. Covered by `deploy/tests/run.sh`'s
+  `rollback_below_v27` and three mutations in `deploy/tests/mutate.sh`.
+
+### 16.2 Visibility and membership changes
+
+Only current (ACTIVE) members see a budget's snapshots; a member who leaves or is removed loses access, and his
+snapshots stay with the budget, their maker shown by his member row (as "Former member" once FORMER). A member who joined
+after a snapshot sees it too (open question 1).
+
+### 16.3 The restore flow (HIST-5b and HIST-5c, design)
+
+- Preview (5b), by any member: every record of the budget is compared with its state at the snapshot's revision
+  (D-1458, not only the restorer's own changes as D-1291), with the outcomes of section 15; restored records are
+  recalculated under the current membership and split rules (as D-1292); imported rows follow D-1219 (D-1459); blockers
+  as section 15's (a record that can't be posted now, a member no longer ACTIVE, joined after, frozen records). Allowed
+  with acceptance off.
+- Write (5c), one transaction: the budget's row locked, the stale check by the preview's revision (RESTORE_STALE), a
+  BEFORE_RESTORE family snapshot (D-1462's shape) and a `restore_run` on the family ledger, the records written as the
+  restorer's change, so that the other members get it as pending changes to Accept (HIST-3) with a notification.
+  Refused with a code while acceptance is off (D-1461).
+
+### 16.4 Open questions for the owner
+
+1. Does a member who joined later see the snapshots taken before he joined (part a: yes)?
+2. Can a family snapshot be deleted or renamed, and by whom?
+3. Should a family import take a BEFORE_IMPORT family snapshot?
+4. How does a pending family restore meet a member's book restore (FAMILY_PENDING_CHANGES)?
+5. What does a restore do with the records and shares of a member who left after the snapshot?
+6. Is 1,000 per budget the right cap?

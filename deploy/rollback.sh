@@ -22,7 +22,8 @@
 # counterparty (D-148) or on FX_EXCHANGE alone (D-71), which D3b's import writes: the code before V14 refuses to post
 # such a side again. And going back below V25 from a database at V25 or later while a notification of kind
 # FAMILY_RESTORED exists (HIST-4 part c, D-1370): the code before V25 knows no such kind, and its recipient's
-# notification list would answer 500.
+# notification list would answer 500. And going back below V27 from a database at V27 or later while a notification of
+# kind FAMILY_SNAPSHOT_CREATED exists (HIST-5 part a, D-1469), for the same reason.
 #
 # Like deploy.sh, it is functions only and its last line calls main: the checkout replaces this file while it runs.
 # The test variables are deploy.sh's (deploy/common.sh).
@@ -191,6 +192,15 @@ cmd_rollback() {
     [ "$restored" = 0 ] \
       || fail "production holds $restored FAMILY_RESTORED notifications, and ${sha:0:7} is below V25: it knows no such kind, so the notification list of each of their recipients would answer 500 (D-1370); going back needs a restore from a dump taken before the first of them (deploy/RUNBOOK.md, \"Restore from a backup\"); $(preserved_dump_of "$DR_DIR")"
     say "No FAMILY_RESTORED notification: the code before V25 reads every notification as it is."
+  fi
+  if [[ $db_version =~ ^[0-9]+$ ]] && [ "$db_version" -ge 27 ] && [ "$target_max" -lt 27 ]; then
+    # HIST-5 part a (D-1469): a family snapshot tells the other members with FAMILY_SNAPSHOT_CREATED; the code before
+    # V27 refuses a notification kind it doesn't know, as before V25 (D-1370), so its recipient's list would answer 500.
+    snapshotted=$(sql_query "SELECT count(*) FROM app.notification WHERE kind = 'FAMILY_SNAPSHOT_CREATED'") \
+      || fail "could not count the FAMILY_SNAPSHOT_CREATED notifications"
+    [ "$snapshotted" = 0 ] \
+      || fail "production holds $snapshotted FAMILY_SNAPSHOT_CREATED notifications, and ${sha:0:7} is below V27: it knows no such kind, so the notification list of each of their recipients would answer 500 (D-1469); going back needs a restore from a dump taken before the first of them (deploy/RUNBOOK.md, \"Restore from a backup\"); $(preserved_dump_of "$DR_DIR")"
+    say "No FAMILY_SNAPSHOT_CREATED notification: the code before V27 reads every notification as it is."
   fi
 
   heading "5. Confirmation"

@@ -377,6 +377,20 @@ mutation_in rollback.sh "count the FAMILY_RESTORED notifications only from V26 o
   '[ "$db_version" -ge 26 ] && [ "$target_max" -lt 25 ]' \
   rollback_below_v25
 
+# HIST-5 part a (D-1469): rollback.sh's refusal below V27 removed, let through, or counted only from V28.
+mutation_in rollback.sh "drop the refusal below V27" \
+  'if [[ $db_version =~ ^[0-9]+$ ]] && [ "$db_version" -ge 27 ] && [ "$target_max" -lt 27 ]; then' \
+  'if false; then' \
+  rollback_below_v27
+mutation_in rollback.sh "let a FAMILY_SNAPSHOT_CREATED notification through" \
+  '[ "$snapshotted" = 0 ]' \
+  'true' \
+  rollback_below_v27
+mutation_in rollback.sh "count the FAMILY_SNAPSHOT_CREATED notifications only from V28 on" \
+  '[ "$db_version" -ge 27 ] && [ "$target_max" -lt 27 ]' \
+  '[ "$db_version" -ge 28 ] && [ "$target_max" -lt 27 ]' \
+  rollback_below_v27
+
 # D-1073: the postflight restore test is tried twice; a second FAIL fails the run, a first one alone does not.
 mutation "no retry of the postflight restore test" \
   '  restore_test after soft && { say "Restore test: PASS at the second attempt' \

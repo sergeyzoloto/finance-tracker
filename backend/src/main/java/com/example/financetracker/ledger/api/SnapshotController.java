@@ -1,5 +1,6 @@
 package com.example.financetracker.ledger.api;
 
+import com.example.financetracker.ledger.ConflictException;
 import com.example.financetracker.ledger.access.LedgerAccess;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.family.FamilySwitch;
@@ -27,8 +28,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
- * Snapshots of the caller's personal ledger (ADR 0006, HIST-4 part 1), for its owner only. A family budget's snapshots
- * are refused with the code {@code FAMILY_SNAPSHOTS_UNSUPPORTED} until HIST-5.
+ * Snapshots of the caller's personal ledger (ADR 0006, HIST-4 part 1), for its owner only, and of a family budget, for
+ * its ACTIVE members (HIST-5 part a, ADR 0006 section 16); a family snapshot's restore is refused with the code
+ * {@code FAMILY_RESTORE_UNSUPPORTED} until HIST-5b.
  */
 @RestController
 @RequestMapping("/api")
@@ -80,18 +82,30 @@ class SnapshotController {
         return snapshots.get(personal, id);
     }
 
-    /** A family budget's snapshots: refused for its members (409 with a code), unknown for anyone else. */
+    /**
+     * A family budget's own snapshot (HIST-5 part a, D-1457, D-1464), taken by any ACTIVE member, with the acceptance
+     * switch on or off; unknown for anyone else and with the family switch off.
+     */
     @PostMapping("/family-ledgers/{ledgerId}/snapshots")
-    SnapshotView createFamily(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId)
-            throws NoResourceFoundException {
-        return snapshots.create(familyScope(user, request, ledgerId), null);
+    @ResponseStatus(HttpStatus.CREATED)
+    SnapshotView createFamily(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId,
+            @RequestBody(required = false) NewSnapshot body) throws NoResourceFoundException {
+        return snapshots.createFamily(familyScope(user, request, ledgerId), body == null ? null : body.name());
     }
 
-    /** No paging: every family request is refused until HIST-5, which must add paging here as the personal list has. */
+    /** A family budget's snapshots, newest first, offset paging as the personal list (D-1465). */
     @GetMapping("/family-ledgers/{ledgerId}/snapshots")
-    SnapshotPage listFamily(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId)
-            throws NoResourceFoundException {
-        return snapshots.list(familyScope(user, request, ledgerId), 0, 50);
+    SnapshotPage listFamily(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int size) throws NoResourceFoundException {
+        return snapshots.listFamily(familyScope(user, request, ledgerId), page, size);
+    }
+
+    /** One of a family budget's snapshots with its counts; another ledger's snapshot is unknown (D-1465). */
+    @GetMapping("/family-ledgers/{ledgerId}/snapshots/{id}")
+    SnapshotView getFamily(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId,
+            @PathVariable long id) throws NoResourceFoundException {
+        return snapshots.getFamily(familyScope(user, request, ledgerId), id);
     }
 
     /** The read-only plan of restoring this snapshot (HIST-4 part 2a): nothing is written, blockers say what would stop it. */
@@ -100,11 +114,15 @@ class SnapshotController {
         return restores.ofSnapshot(personal, id).preview();
     }
 
-    /** A family budget's snapshot: refused for its members (409 with a code), unknown for anyone else. */
+    /**
+     * A family budget's snapshot: its restore is refused for its members until HIST-5b (409
+     * {@code FAMILY_RESTORE_UNSUPPORTED}, D-1467), unknown for anyone else.
+     */
     @PostMapping("/family-ledgers/{ledgerId}/snapshots/{id}/restore-preview")
     RestorePlanner.Preview familyRestorePreview(CurrentUser user, HttpServletRequest request,
             @PathVariable long ledgerId, @PathVariable long id) throws NoResourceFoundException {
-        return restores.ofSnapshot(familyScope(user, request, ledgerId), id).preview();
+        familyScope(user, request, ledgerId);
+        throw familyRestoreUnsupported();
     }
 
     /**
@@ -117,12 +135,17 @@ class SnapshotController {
         return restoring.restore(personal, id, body.atRevision(), body.atRevisions());
     }
 
-    /** A family budget's snapshot: refused for its members (409 with a code), unknown for anyone else. */
+    /** As {@link #familyRestorePreview}: refused for the budget's members until HIST-5b (D-1467). */
     @PostMapping("/family-ledgers/{ledgerId}/snapshots/{id}/restore")
     RestoreService.Result familyRestore(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId,
             @PathVariable long id, @RequestBody(required = false) RestoreRequest body) throws NoResourceFoundException {
-        return restoring.restore(familyScope(user, request, ledgerId), id,
-                body == null || body.atRevision() == null ? -1 : body.atRevision());
+        familyScope(user, request, ledgerId);
+        throw familyRestoreUnsupported();
+    }
+
+    private static ConflictException familyRestoreUnsupported() {
+        return new ConflictException("A family budget's snapshot can't be restored yet",
+                SnapshotService.FAMILY_RESTORE_UNSUPPORTED);
     }
 
     /** A refused plan: the rules' problem with the preview's blockers, nothing written. */

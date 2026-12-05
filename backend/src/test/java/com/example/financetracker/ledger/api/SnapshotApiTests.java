@@ -141,10 +141,8 @@ class SnapshotApiTests extends FamilyApiTest {
     }
 
     @Test
-    void aFamilyBudgetHasNoSnapshotsAndOthersSnapshotsAreUnknown() throws IOException {
-        assertThat(code(post(alice, uri + "/snapshots", "{}"), HttpStatus.CONFLICT))
-                .isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
-        assertThat(code(get(bob, uri + "/snapshots"), HttpStatus.CONFLICT)).isEqualTo("FAMILY_SNAPSHOTS_UNSUPPORTED");
+    void othersSnapshotsAreUnknown() throws IOException {
+        // A family budget's own snapshots since HIST-5 part a: FamilySnapshotApiTests.
         assertThat(post(newUser(), uri + "/snapshots", "{}")).hasStatus(HttpStatus.NOT_FOUND);
 
         long id = create(alice, "{}").get("id").asLong();

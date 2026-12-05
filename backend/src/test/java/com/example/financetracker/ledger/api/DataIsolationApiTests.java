@@ -235,6 +235,11 @@ class DataIsolationApiTests extends LedgerApiTest {
                 .hasStatus(HttpStatus.NOT_FOUND);
         assertThat(bobsRequest(HttpMethod.POST, "/api/family-ledgers/" + family + "/snapshots", null))
                 .hasStatus(HttpStatus.NOT_FOUND);
+        // HIST-5 part a (D-1466): her family budget's own snapshot answers Bob, a non-member, 404.
+        long budgets = body(post(alice, "/api/family-ledgers/" + family + "/snapshots", "{}"), HttpStatus.CREATED)
+                .get("id").asLong();
+        assertThat(bobsRequest(HttpMethod.GET, "/api/family-ledgers/" + family + "/snapshots/" + budgets, null))
+                .hasStatus(HttpStatus.NOT_FOUND);
         // HIST-4 part 2a: the restore previews of her snapshot, of her entry's version and of her family budget's
         // snapshot answer Bob 404.
         assertThat(bobsRequest(HttpMethod.POST, "/api/snapshots/" + hers + "/restore-preview", "{}"))

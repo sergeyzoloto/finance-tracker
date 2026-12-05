@@ -346,6 +346,7 @@ class ApiTests extends IntegrationTest {
                 Map.entry("/api/history/{recordType}/{recordId}/versions/{seq}/restore", List.of("post")),
                 Map.entry("/api/history/archived", List.of("get")),
                 Map.entry("/api/family-ledgers/{ledgerId}/snapshots", List.of("get", "post")),
+                Map.entry("/api/family-ledgers/{ledgerId}/snapshots/{id}", List.of("get")),
                 Map.entry("/api/notifications/unread-count", List.of("get")),
                 Map.entry("/api/notifications", List.of("get")),
                 Map.entry("/api/notifications/{id}/read", List.of("post")),

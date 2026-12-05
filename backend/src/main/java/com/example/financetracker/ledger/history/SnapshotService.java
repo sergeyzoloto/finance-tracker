@@ -43,7 +43,10 @@ public class SnapshotService {
     public static final String NAME_INVALID = "SNAPSHOT_NAME_INVALID";
     public static final String LIMIT_REACHED = "SNAPSHOT_LIMIT_REACHED";
     public static final String HISTORY_INCONSISTENT = "HISTORY_INCONSISTENT";
+    /** Kept for what a family budget still has no restore of: a family category's version (HIST-4 part d-2). */
     public static final String FAMILY_UNSUPPORTED = "FAMILY_SNAPSHOTS_UNSUPPORTED";
+    /** A family snapshot's preview and restore, until HIST-5b (D-1467). */
+    public static final String FAMILY_RESTORE_UNSUPPORTED = "FAMILY_RESTORE_UNSUPPORTED";
     public static final String RETRY = "SNAPSHOT_RETRY";
     public static final String TOO_MANY_BUDGETS = "SNAPSHOT_TOO_MANY_BUDGETS";
     /** A book snapshot covers at most this many family budgets (D-1302). */
@@ -85,10 +88,12 @@ public class SnapshotService {
     private final Clock clock;
     private final LedgerAccess access;
     private final FamilySwitch family;
+    private final Notifications notifications;
     private volatile Consumer<String> hook = NO_HOOK;
 
     SnapshotService(JdbcClient jdbc, LedgerState state, HistoryJobs jobs, ActivityLog activity, Today today,
-            ObjectProvider<Clock> clock, LedgerAccess access, FamilySwitch family) {
+            ObjectProvider<Clock> clock, LedgerAccess access, FamilySwitch family, Notifications notifications) {
+        this.notifications = notifications;
         this.access = access;
         this.family = family;
         this.jdbc = jdbc;
@@ -162,6 +167,71 @@ public class SnapshotService {
         }
         long id = insert(scope, name, KIND_MANUAL, revision, revisions);
         return find(scope, id, counts, family.enabled() ? familyCounts : null);
+    }
+
+    /**
+     * A family budget's own snapshot (HIST-5 part a, D-1462, D-1464): any ACTIVE member takes it (D-1457). The snapshot
+     * row is on the family ledger, made by the member's row there, kind MANUAL, with no snapshot_ledger row. In one
+     * read committed transaction: the budget's row FOR SHARE, its revision after the lock, the history check of its
+     * records (D-1307), the cap per budget, the row, one SNAPSHOT_CREATED event on the budget (every member sees it in
+     * its Activity) and one FAMILY_SNAPSHOT_CREATED notification to each other ACTIVE member with an account.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SnapshotView createFamily(LedgerScope budget, String requestedName) {
+        familyOnly(budget);
+        String name = name(budget, requestedName);
+        long revision = shareLock(budget);
+        Map<RecordType, Long> counts = state.counts(budget, revision, LedgerState.FAMILY);
+        for (RecordType type : LedgerState.FAMILY) {
+            if (jobs.liveIds(type, budget.ledgerId()).size() != counts.get(type)) {
+                throw new ConflictException("The history of this family budget doesn't match it yet, so no snapshot "
+                        + "can be made now; try again later", HISTORY_INCONSISTENT);
+            }
+        }
+        long existing = jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = :l").param("l", budget.ledgerId())
+                .query(Long.class).single();
+        if (existing >= CAP) {
+            throw new ConflictException("This family budget has " + CAP + " snapshots, the most there can be",
+                    LIMIT_REACHED);
+        }
+        long id = jdbc.sql("""
+                INSERT INTO snapshot (ledger_id, revision, name, kind, created_by)
+                VALUES (:l, :revision, :name, :kind, :member) RETURNING id""")
+                .param("l", budget.ledgerId()).param("revision", revision).param("name", name)
+                .param("kind", KIND_MANUAL).param("member", budget.memberId()).query(Long.class).single();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("snapshotId", id);
+        details.put("name", name);
+        details.put("revision", revision);
+        details.put("kind", KIND_MANUAL);
+        activity.log(budget.userId(), budget.ledgerId(), CREATED, "SNAPSHOT", id, details);
+        notifications.snapshotCreated(budget.ledgerId(), budget.memberId(), revision);
+        return find(budget, id, counts, null);
+    }
+
+    /** A family budget's snapshots, newest first (D-1465); no {@code ledgers} field. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SnapshotPage listFamily(LedgerScope budget, int page, int size) {
+        familyOnly(budget);
+        long total = jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = :l").param("l", budget.ledgerId())
+                .query(Long.class).single();
+        List<SnapshotView> content = select(budget, "s.ledger_id = :l ORDER BY s.created_at DESC, s.id DESC "
+                + "LIMIT :limit OFFSET :offset", Map.of("limit", size, "offset", (long) page * size), null);
+        return new SnapshotPage(content, page, size, total, Math.toIntExact((total + size - 1) / size));
+    }
+
+    /** One of a family budget's snapshots with its counts at the revision; another ledger's is unknown (D-1465). */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SnapshotView getFamily(LedgerScope budget, long id) {
+        familyOnly(budget);
+        SnapshotView found = find(budget, id, null, null);
+        return find(budget, id, state.counts(budget, found.revision(), LedgerState.FAMILY), null);
+    }
+
+    private static void familyOnly(LedgerScope scope) {
+        if (scope.type() != LedgerType.SHARED) {
+            throw new IllegalArgumentException("a family snapshot is taken of a family budget");
+        }
     }
 
     private static List<List<Long>> memberships(List<LedgerScope> families) {

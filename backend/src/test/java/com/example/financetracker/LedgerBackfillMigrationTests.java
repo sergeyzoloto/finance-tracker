@@ -439,9 +439,15 @@ class LedgerBackfillMigrationTests {
             assertThat(rows()).isEqualTo(rowsBeforeV21);
 
             // V26 (HIST-4 round e-2, D-1417) changes only matching versions' actor: no row added or removed.
-            MigrateResult v26 = flyway(null).migrate();
+            MigrateResult v26 = flyway("26").migrate();
             assertThat(v26.success).isTrue();
             assertThat(v26.targetSchemaVersion).isEqualTo("26");
+            assertThat(rows()).isEqualTo(rowsBeforeV21);
+
+            // V27 (HIST-5 part a, D-1463) widens notification's kind CHECK: no row added or removed.
+            MigrateResult v27 = flyway(null).migrate();
+            assertThat(v27.success).isTrue();
+            assertThat(v27.targetSchemaVersion).isEqualTo("27");
             assertThat(rows()).isEqualTo(rowsBeforeV21);
         } finally {
             db.close();

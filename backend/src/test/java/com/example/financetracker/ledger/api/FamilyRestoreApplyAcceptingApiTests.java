@@ -241,4 +241,99 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
         Done done = restore(alice, snapshot);
         assertThat(done.result().get("counts").get("RESTORED").asInt()).isEqualTo(1);
     }
+
+    /** Dad's lines of his payment of the record: "account-code currency amount", sorted. */
+    private java.util.List<String> dadsPayment(long record) {
+        return jdbc.sql("""
+                SELECT a.code || ' ' || p.currency || ' ' || p.amount FROM family_entry_link l
+                JOIN journal_entry e ON e.id = l.entry_id JOIN posting p ON p.entry_id = e.id
+                JOIN account a ON a.id = p.account_id
+                WHERE l.family_ledger_id = ? AND l.member_id = ? AND l.record_id = ? AND l.link_type = 'PAYMENT'
+                  AND l.detached_at IS NULL AND a.family_ledger_id IS NULL
+                ORDER BY 1""").param(family).param(dad).param(record).query(String.class).list();
+    }
+
+    /**
+     * D-1493 through a book restore: Dad paid a EUR record from his dollar account, Mum (an owner) changed its amount
+     * after her snapshot. Her restore isn't blocked (D-1487), and at Dad's Accept his payment goes to "paid later",
+     * never a EUR line on his dollar account.
+     */
+    @Test
+    void aPartnersSideInAnotherCurrencyGoesToPaidLaterThroughABookRestore() throws IOException {
+        long dollars = body(post(bob, "/api/accounts", """
+                {"code": "USD_CASH", "name": "Dollars", "type": "ASSET", "defaultCurrency": "USD"}"""),
+                HttpStatus.CREATED).get("id").asLong();
+        catchUp(bob);
+        JsonNode dads = created(post(bob, uri + "/records", """
+                {"date": "2026-09-10", "categoryId": %d, "amount": "30", "payerMemberId": %d,
+                 "paymentAccountId": %d, "accountAmount": "33.00",
+                 "split": {"method": "ONE_MEMBER", "memberId": %d}}""".formatted(groceries, dad, dollars, mum)));
+        long id = dads.get("id").asLong();
+        catchUp(alice);
+        long snapshot = snapshot(alice);
+        String atSnapshot = rowAmount(id);
+        mumsAmount(id, "40");
+        assertThat(dadsPayment(id)).anyMatch(line -> line.startsWith("USD_CASH USD"));
+
+        Done done = restore(alice, snapshot);
+        assertThat(budget(done.preview(), family).get("paymentLater").asInt()).isEqualTo(1);
+        catchUp(bob);
+
+        assertThat(dadsPayment(id)).noneMatch(line -> line.startsWith("USD_CASH"))
+                .anyMatch(line -> line.startsWith("UNSPECIFIED_PAYMENTS EUR"));
+        assertThat(count("SELECT count(*) FROM posting WHERE account_id = ? AND currency <> 'USD'", dollars)).isZero();
+        assertThat(rowAmount(id)).isEqualTo(atSnapshot);
+        everyLedgerIsWhole(alice, bob);
+    }
+
+    /**
+     * Mum's change of the record's amount, which only its payer can make through the API: written with plain SQL (the
+     * row, its one share, its paying side in the record's currency) with Mum's version, so that her book restore plans
+     * it as hers.
+     */
+    private void mumsAmount(long id, String amount) {
+        rawSql(("DO $$ BEGIN UPDATE family_record SET base_amount = %s, original_amount = %s, "
+                + "original_currency = currency, base_rate = NULL, base_rate_source = NULL, base_rate_date = NULL, "
+                + "version = version + 1 WHERE id = %d; UPDATE family_share SET amount = %s WHERE record_id = %d; "
+                + "END $$").formatted(amount, amount, id, amount, id));
+        jdbc.sql("UPDATE ledger SET revision = revision + 1 WHERE id = ?").param(family).update();
+        seed(com.example.financetracker.ledger.history.RecordType.FAMILY_RECORD, id, "UPDATE",
+                content(com.example.financetracker.ledger.history.RecordType.FAMILY_RECORD, id), mum);
+        // Mum, its author, has accepted it, as her own change leaves her.
+        rawSql("UPDATE ledger_member SET accepted_revision = (SELECT revision FROM ledger WHERE id = ?) WHERE id = ?",
+                family, mum);
+    }
+
+    private String rowAmount(long id) {
+        return jdbc.sql("SELECT base_amount::text || ' ' || currency FROM family_record WHERE id = ?").param(id)
+                .query(String.class).single();
+    }
+
+    /**
+     * Minor 1 of HIST-5c's review: a book restore by Mum of a record Dad paid from his own account in the record's
+     * currency (D-1487): not blocked; at Dad's Accept his payment is back on his account at the snapshot's amount.
+     */
+    @Test
+    void aPartnerAsPayerInTheRecordsCurrencyIsRestoredThroughABookRestore() throws IOException {
+        catchUp(bob);
+        JsonNode dads = created(post(bob, uri + "/records", """
+                {"date": "2026-09-10", "categoryId": %d, "amount": "20", "payerMemberId": %d,
+                 "paymentAccountId": %d, "split": {"method": "ONE_MEMBER", "memberId": %d}}"""
+                .formatted(groceries, dad, accountId(bob, "CASH"), mum)));
+        long id = dads.get("id").asLong();
+        catchUp(alice);
+        catchUp(bob);
+        java.util.List<String> dadsBooks = books(bob);
+        long snapshot = snapshot(alice);
+        String atSnapshot = rowAmount(id);
+        mumsAmount(id, "25");
+
+        restore(alice, snapshot);
+        catchUp(bob);
+
+        assertThat(rowAmount(id)).isEqualTo(atSnapshot);
+        assertThat(dadsPayment(id)).anyMatch(line -> line.equals("CASH EUR -20.0000"));
+        assertThat(books(bob)).isEqualTo(dadsBooks);
+        everyLedgerIsWhole(alice, bob);
+    }
 }

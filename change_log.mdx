@@ -3,6 +3,27 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-06 · HIST-5c: family snapshot restore write with acceptance delivery (D-1486 to D-1494)
+
+Committed as `feat(history): family snapshot restore write with acceptance delivery (HIST-5c, D-1486–D-1494)`, the commit that adds this entry.
+
+**Changes**
+- `POST /api/family-ledgers/{ledgerId}/snapshots/{id}/restore` (`RestoreService.restoreFamilySnapshot`): one transaction; refusals 404 (D-1483), `FAMILY_ACCEPTANCE_OFF`, `RESTORE_STALE`, 422 blockers, `FAMILY_PENDING_CHANGES` (D-1486); BEFORE_RESTORE family snapshot, `restore_run`/`restore_item`, records written as the restorer's change, `FAMILY_RESTORED` notification per other member, one Activity row. No migration.
+- D-1487 (manager) with acceptance on, another member's paying side no longer blocks with `FAMILY_SIDE_PLACED`; his Accept re-posts it (also the book restore). D-1493 (manager) a side in another currency whose amount the restore moves goes to "paid later" for him to place at Accept. D-1488 to D-1492 and D-1494 (manager): ADR 0006 16.7 (once-per-member blocker, name sanitizing, no migration and `FAMILY_RESTORED` reused with the name read at display, the Activity row, the write's order; "n records" counts records only).
+- HIST-5b minors: sanitized automatic snapshot names, one `FAMILY_MEMBER_NOT_ACTIVE` per member, stale comment and `Plan.categoryIds` removed, ADR 16.1 pointer. `deploy/checks/HIST-5.sql` and `HIST-5.expected`: one more check.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: round 1 exit 0, `Tests run: 1157, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 553 s; after the review fixes exit 0, `Tests run: 1161, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 560 s.
+- Developer's targeted run with `clean` (FamilySnapshot, FamilyRestore, FamilyAccept, name, notification, screen text, architecture, import classes): exit 0, `Tests run: 205, Failures: 0, Errors: 0, Skipped: 0`. `deploy/tests/run.sh`: exit 0, 172 passed, 0 failed.
+- Step 0: the preview test for a partner who pays from his own account blocked with `FAMILY_SIDE_PLACED`; fixed by D-1487 and tested end to end (family and book restore, same and other currency).
+- Strict review: round 1 REJECTED (a partner's foreign-currency side rewritten in the record's currency), fixed by D-1493; round 2 APPROVED with three minors.
+- e2e not run: backend only, no UI flow changed.
+
+**Open**
+- Owner to confirm D-1487 to D-1494; the lock is `FOR NO KEY UPDATE` (every family writer's lock), not `FOR UPDATE`.
+- Review minors: the D-1493 count reads the currency of another member's own-account line (a small privacy leak through `paymentLater`); no test of the restorer's own foreign-currency side; the partner gets no word that his payment moved to "paid later" at his Accept.
+- Not tested: an import by the partner after a family restore. `docs/claude/backend-map.md` and `test-catalog.md` not updated. UI for the restore. Not pushed.
+
 ## 2026-12-05 · HIST-5b: family snapshot restore preview, BEFORE_IMPORT family snapshots (D-1470 to D-1485)
 
 Committed as `feat(history): family snapshot restore preview, BEFORE_IMPORT family snapshots, pending changes block restores (HIST-5b, D-1470–D-1485)`, the commit that adds this entry.

@@ -195,13 +195,14 @@ class FamilySnapshotApiTests extends FamilyApiTest {
         assertThat(ids(ok(get(alice, uri + "/snapshots")).get("content"))).containsExactly(bobs, id);
     }
 
+    /** With acceptance off (D-1461), every member's restore is refused with its code, and nothing is written. */
     @Test
-    void theRestoreIsRefusedWithACodeUntilHist5c() throws IOException {
+    void theRestoreIsRefusedWhileAcceptanceIsOff() throws IOException {
         long id = takeSnapshot(alice, "{}").get("id").asLong();
         long runs = count("SELECT count(*) FROM restore_run WHERE ledger_id = ?", family);
         for (String user : List.of(alice, bob)) {
-            assertThat(codeOf(post(user, uri + "/snapshots/" + id + "/restore", "{\"atRevision\": 1}"),
-                    HttpStatus.CONFLICT)).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+            assertThat(codeOf(post(user, uri + "/snapshots/" + id + "/restore", "{\"atRevision\": "
+                    + revision(family) + "}"), HttpStatus.CONFLICT)).isEqualTo("FAMILY_ACCEPTANCE_OFF");
         }
         assertThat(count("SELECT count(*) FROM restore_run WHERE ledger_id = ?", family)).isEqualTo(runs);
         assertThat(count("SELECT count(*) FROM snapshot WHERE ledger_id = ?", family)).isEqualTo(1);

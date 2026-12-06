@@ -13,7 +13,7 @@ import org.springframework.test.context.TestPropertySource;
 
 /**
  * HIST-5 part a with acceptance on (D-1461, D-1464): taking a family budget's snapshot works as with it off, and its
- * notification is no pending change; the preview has no acceptance blocker; the restore stays refused with its code.
+ * notification is no pending change; the preview has no acceptance blocker; the restore runs.
  */
 @TestPropertySource(properties = FamilyAcceptanceSwitch.PROPERTY + "=true")
 class FamilySnapshotAcceptingApiTests extends FamilyApiTest {
@@ -44,8 +44,10 @@ class FamilySnapshotAcceptingApiTests extends FamilyApiTest {
                 "{}"));
         assertThat(preview.get("blockers")).isEmpty();
         assertThat(preview.get("restorable").asBoolean()).isTrue();
-        assertThat(body(post(alice, uri + "/snapshots/" + snapshot.get("id").asLong() + "/restore",
-                "{\"atRevision\": 1}"), HttpStatus.CONFLICT).get("code").asText())
-                .isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+        // The restore (HIST-5 part c) runs: nothing to change, one run on the budget.
+        ok(post(alice, uri + "/accept", "{}"));
+        JsonNode restored = ok(post(alice, uri + "/snapshots/" + snapshot.get("id").asLong() + "/restore",
+                "{\"atRevision\": " + preview.get("revision").asLong() + "}"));
+        assertThat(restored.get("beforeSnapshotId").asLong()).isPositive();
     }
 }

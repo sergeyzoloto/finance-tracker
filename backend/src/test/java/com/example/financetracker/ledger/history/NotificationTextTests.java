@@ -21,6 +21,13 @@ class NotificationTextTests {
                 .isEqualTo("Sam took their place in the family budget");
         assertThat(NotificationText.of("FAMILY_RESTORED", "Mum", 3))
                 .isEqualTo("Mum restored their records in the family budget");
+        // A family snapshot's restore (HIST-5 part c): the snapshot's name and the number of records it changed.
+        assertThat(NotificationText.of("FAMILY_RESTORED", "Mum", 3, "Before the trip"))
+                .isEqualTo("Mum restored the family budget's snapshot 'Before the trip': 3 records changed");
+        assertThat(NotificationText.of("FAMILY_RESTORED", "Mum", 1, "One"))
+                .isEqualTo("Mum restored the family budget's snapshot 'One': 1 record changed");
+        assertThat(NotificationText.of("FAMILY_RESTORED", "Mum", 3, null))
+                .isEqualTo("Mum restored their records in the family budget");
         assertThat(NotificationText.of("FAMILY_SNAPSHOT_CREATED", "Dad", null))
                 .isEqualTo("Dad took a snapshot of the family budget");
         assertThat(NotificationText.of("MEMBER_JOINED", null, null)).isEqualTo("Someone joined the family budget");

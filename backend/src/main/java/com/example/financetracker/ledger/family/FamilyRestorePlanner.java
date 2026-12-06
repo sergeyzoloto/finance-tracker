@@ -132,8 +132,7 @@ public class FamilyRestorePlanner {
      *        content of each RESTORED or RETURNED one, and null for each one the plan removes
      */
     public record Plan(BudgetPreview preview, Map<Long, Map<String, Object>> categories,
-            Map<RecordType, Map<Long, Change>> changes, int pending, Set<Long> categoryIds,
-            Map<Long, Map<String, BigDecimal>> ownDeltas) {
+            Map<RecordType, Map<Long, Change>> changes, int pending, Map<Long, Map<String, BigDecimal>> ownDeltas) {
 
         /**
          * The plan with one more blocker (a version restore's FAMILY_CHANGED_BY_OTHER, D-1330, D-1386), first in the
@@ -146,7 +145,7 @@ public class FamilyRestorePlanner {
             BudgetPreview p = preview;
             return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
-                    changes, pending, categoryIds, ownDeltas);
+                    changes, pending, ownDeltas);
         }
 
         /**
@@ -165,7 +164,7 @@ public class FamilyRestorePlanner {
             BudgetPreview p = preview;
             return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
-                    changes, pending, categoryIds, ownDeltas);
+                    changes, pending, ownDeltas);
         }
     }
 
@@ -224,15 +223,15 @@ public class FamilyRestorePlanner {
             blockers.add(new Blocker(null, null, HISTORY_INCONSISTENT,
                     "The history of '" + name + "' doesn't match it yet; try again later"));
         }
-        // His pending changes in F (acceptance on): a blocker only where the restore touches F (D-1359, withPending).
-        int pendingCount = acceptance.enabled() ? pending.pendingRecords(family, family.memberId()).size() : 0;
+        boolean acceptanceOn = acceptance.enabled();
+        int pendingCount = acceptanceOn ? pending.pendingRecords(family, family.memberId()).size() : 0;
         Map<String, Integer> counts = new LinkedHashMap<>();
         OUTCOMES.forEach(outcome -> counts.put(outcome, 0));
         Map<String, List<Item>> items = new LinkedHashMap<>();
         WRITTEN.forEach(outcome -> items.put(outcome, new ArrayList<>()));
         if (inconsistent) {
             return new Plan(new BudgetPreview(family.ledgerId(), name, counts, items, 0, null, 0, List.of(),
-                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Set.of(), Map.of());
+                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Map.of());
         }
         long me = family.memberId();
 
@@ -346,6 +345,7 @@ public class FamilyRestorePlanner {
         Map<Long, Boolean> recalculated = new HashMap<>();
         Map<Long, Boolean> later = new HashMap<>();
         Map<Long, Checked> checkedOf = new HashMap<>();
+        Set<Long> foreignLater = new HashSet<>();
         int paymentLater = 0;
         for (Map.Entry<Key, String> change : outcomes.entrySet()) {
             Key key = change.getKey();
@@ -371,10 +371,24 @@ public class FamilyRestorePlanner {
             if (outcome.equals("RESTORED") || outcome.equals("RETURNED")) {
                 target = target(byKey.get(key).targetContent(), live.row());
             }
-            // D-1311: a side another member put on an account of theirs that the write would change or remove.
+            // D-1311: a side another member put on an account of theirs that the write would change or remove. With
+            // acceptance on (D-1487) the write posts the restorer alone and the record's paying side (the payer's
+            // payment, a settlement's recorder's side) follows the record at its member's own Accept, as after any
+            // member's edit (in another currency: D-1493); only a settlement's other side, which no change of another
+            // member may move, still blocks.
             for (Link link : recordLinks) {
                 boolean original = link.type().equals("PAYMENT") || link.memberId() == live.row().authorId();
                 if (link.systemOwned() || link.memberId() == me && original) {
+                    continue;
+                }
+                if (acceptanceOn && original) {
+                    // D-1493: a side on an account in another currency than the target's, whose amount the restore
+                    // moves, isn't rewritten into the record's currency: it goes to "paid later" at its member's
+                    // Accept, for him to place (FamilyPostingService.side), and the preview counts it there.
+                    if (target != null && link.sideCurrency() != null
+                            && !link.sideCurrency().equals(target.currency()) && movesAmount(target, live.row())) {
+                        foreignLater.add(id);
+                    }
                     continue;
                 }
                 if (target == null || movesSides(target, live.row())) {
@@ -422,6 +436,8 @@ public class FamilyRestorePlanner {
                 recalculated.put(id, differ(checked.shares(), targetShares));
             }
         }
+
+        paymentLater += (int) foreignLater.stream().filter(id -> !Boolean.TRUE.equals(later.get(id))).count();
 
         // Unique keys after the plan (D-1225, D-1355): a RESTORED or RETURNED one that another holds is refused.
         Map<String, List<Key>> byUniqueKey = new TreeMap<>();
@@ -479,9 +495,7 @@ public class FamilyRestorePlanner {
         BudgetPreview preview = new BudgetPreview(family.ledgerId(), name, counts, items, paymentLater,
                 paymentLater > 0 ? PAYMENT_LATER_NOTE : null, recalculatedCount, List.copyOf(kept),
                 List.copyOf(blockers));
-        Set<Long> categoryIds = new HashSet<>(liveCategories.keySet());
-        categoryIds.addAll(categoryChanges.keySet());
-        return new Plan(preview, categoryChanges, changes, pendingCount, Set.copyOf(categoryIds),
+        return new Plan(preview, categoryChanges, changes, pendingCount,
                 ownDeltas(outcomes, records, links, later, checkedOf, byKey, members, me));
     }
 
@@ -506,6 +520,10 @@ public class FamilyRestorePlanner {
                 .forEach(c -> involved(c.content()).stream()
                         .filter(id -> members.get(id) == null || members.get(id).status() != MemberStatus.ACTIVE)
                         .forEach(id -> named.merge(id, 1, Integer::sum)));
+        if (!named.isEmpty()) {
+            // Once per member (D-1488): the ledger-wide blocker below says it for every record that names him.
+            blockers.removeIf(b -> b.reason().equals(MEMBER_NOT_ACTIVE) && b.recordType() != null);
+        }
         named.forEach((id, n) -> {
             Member member = members.get(id);
             String label = member == null || member.status() == MemberStatus.FORMER ? "a former member"
@@ -703,8 +721,9 @@ public class FamilyRestorePlanner {
     }
 
     /** A payment's or a settlement side's link that isn't detached; the account of his own side on an account. */
+    /** @param sideCurrency the currency of the side's line on its member's own account (any member); null for none */
     private record Link(long memberId, String type, boolean systemOwned, Long accountId, String accountDefault,
-            BigDecimal ownAmount, String ownCurrency) {
+            BigDecimal ownAmount, String ownCurrency, String sideCurrency) {
     }
 
     private static boolean removal(String op) {
@@ -742,6 +761,12 @@ public class FamilyRestorePlanner {
                 || target.amount().compareTo(live.amount()) != 0 || target.refund() != live.refund()
                 || !target.currency().equals(live.currency()) || target.payerId() != live.payerId()
                 || !Objects.equals(target.payeeId(), live.payeeId());
+    }
+
+    /** Whether the target moves the record's amount: its amount, sign or currency. */
+    private static boolean movesAmount(RecordRow target, RecordRow live) {
+        return target.amount().compareTo(live.amount()) != 0 || target.refund() != live.refund()
+                || !target.currency().equals(live.currency());
     }
 
     /** Whether the link is the record's paying side: the payer's payment, or the recorder's side of a settlement. */
@@ -939,13 +964,19 @@ public class FamilyRestorePlanner {
         Map<Long, List<Link>> links = new HashMap<>();
         jdbc.sql("""
                 SELECT l.record_id, l.member_id, l.link_type, l.system_owned, own.id AS account_id,
-                       own.default_currency, own.amount AS own_amount, own.currency AS own_currency
+                       own.default_currency, own.amount AS own_amount, own.currency AS own_currency,
+                       side.currency AS side_currency
                 FROM family_entry_link l
                 LEFT JOIN LATERAL (
                     SELECT a.id, a.default_currency, p.amount, p.currency FROM posting p JOIN account a ON a.id = p.account_id
                     WHERE p.entry_id = l.entry_id AND l.member_id = :me AND NOT l.system_owned
                       AND a.family_ledger_id IS NULL AND NOT a.is_system
                     ORDER BY p.line_no LIMIT 1) own ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT p.currency FROM posting p JOIN account a ON a.id = p.account_id
+                    WHERE p.entry_id = l.entry_id AND NOT l.system_owned
+                      AND a.family_ledger_id IS NULL AND NOT a.is_system
+                    ORDER BY p.line_no LIMIT 1) side ON TRUE
                 WHERE l.family_ledger_id = :ledgerId AND l.detached_at IS NULL
                   AND l.link_type IN ('PAYMENT', 'SETTLEMENT')
                   AND (l.record_id = CAST(:only AS bigint)
@@ -959,7 +990,8 @@ public class FamilyRestorePlanner {
                     links.computeIfAbsent(row.getLong("record_id"), k -> new ArrayList<>()).add(new Link(
                             row.getLong("member_id"), row.getString("link_type"), row.getBoolean("system_owned"),
                             row.getObject("account_id", Long.class), row.getString("default_currency"),
-                            row.getBigDecimal("own_amount"), row.getString("own_currency")));
+                            row.getBigDecimal("own_amount"), row.getString("own_currency"),
+                            row.getString("side_currency")));
                 });
         return links;
     }

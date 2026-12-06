@@ -13,6 +13,8 @@ import com.example.financetracker.ledger.InvalidRequestException;
 import com.example.financetracker.ledger.NotFoundException;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.access.LedgerType;
+import com.example.financetracker.ledger.family.FamilyAcceptance;
+import com.example.financetracker.ledger.family.FamilyAcceptanceSwitch;
 import com.example.financetracker.ledger.family.FamilyRestorePlanner;
 import com.example.financetracker.ledger.family.FamilyRestoreWriter;
 import com.example.financetracker.ledger.family.posting.FamilyPostingService;
@@ -68,6 +70,20 @@ public class RestoreService {
         }
     }
 
+    /** A family snapshot's plan has blockers: nothing was written (HIST-5 part c). */
+    public static final class FamilyBlockedException extends RuntimeException {
+        private final transient FamilyRestorePlanner.FamilySnapshotPreview preview;
+
+        FamilyBlockedException(FamilyRestorePlanner.FamilySnapshotPreview preview) {
+            super("The restore is blocked");
+            this.preview = preview;
+        }
+
+        public FamilyRestorePlanner.FamilySnapshotPreview preview() {
+            return preview;
+        }
+    }
+
     /**
      * The import hash of an entry a restore brings back (D-1219, D-1233): the SHA-256 hex of "restored", which V14's
      * CHECK accepts and no file row's hash matches, so the next import counts the entry as untouched since its import.
@@ -94,12 +110,16 @@ public class RestoreService {
     private final FamilyRestoreWriter families;
     private final FamilyPostingService posting;
     private final Notifications notifications;
+    private final FamilyAcceptanceSwitch acceptance;
+    private final FamilyAcceptance accepting;
     /** The test seam (D-1226): called after each row write with its step name; inert unless a test sets it. */
     private volatile Consumer<String> hook = NO_HOOK;
 
     RestoreService(JdbcClient jdbc, RestorePlanner planner, SnapshotService snapshots, HistoryService history,
             ActivityLog activity, FamilyRestoreWriter families, FamilyPostingService posting,
-            Notifications notifications) {
+            Notifications notifications, FamilyAcceptanceSwitch acceptance, FamilyAcceptance accepting) {
+        this.acceptance = acceptance;
+        this.accepting = accepting;
         this.jdbc = jdbc;
         this.planner = planner;
         this.snapshots = snapshots;
@@ -259,6 +279,104 @@ public class RestoreService {
             results.add(new FamilyResult(f.ledgerId(), familyRun, family.revision(), counts));
         }
         return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
+    }
+
+    /**
+     * Restores a family budget's own snapshot (HIST-5 part c, ADR 0006 section 16.7, D-1457 to D-1459, D-1486 to
+     * D-1492), by any ACTIVE member, in one READ COMMITTED transaction: the budget's row locked first; an unknown
+     * snapshot or another ledger's 404 before any other refusal (D-1483); 409 FAMILY_ACCEPTANCE_OFF while acceptance is
+     * off (D-1461); 400 without a revision; 409 RESTORE_STALE if the budget moved past the preview's revision; the
+     * candidate records and the members' personal ledgers locked; the plan again under the locks (422 with its
+     * blockers); 409 FAMILY_PENDING_CHANGES while the restorer has pending changes there (D-1486); the BEFORE_RESTORE
+     * family snapshot at the revision before any write; the writes as the restorer's change through
+     * {@link FamilyRestoreWriter} (with acceptance on it posts the restorer alone; every other member's books wait for
+     * their Accept, D-1457); one run of kind SNAPSHOT on the budget with its items, one RESTORE event on the budget
+     * that every member sees, and one FAMILY_RESTORED notification to each other ACTIVE member with an account.
+     *
+     * @param family the budget, as the restoring member
+     * @param atRevision the budget's revision the preview was made at (its {@code revision})
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result restoreFamilySnapshot(LedgerScope family, long snapshotId, Long atRevision) {
+        if (family.type() != LedgerType.SHARED) {
+            throw new IllegalArgumentException("a family snapshot's restore is of a family budget");
+        }
+        long f = family.ledgerId();
+        history.lockLedger(f);
+        boolean known = jdbc.sql("SELECT EXISTS (SELECT FROM snapshot WHERE id = :id AND ledger_id = :l)")
+                .param("id", snapshotId).param("l", f).query(Boolean.class).single();
+        if (!known) {
+            throw new NotFoundException("Snapshot " + snapshotId + " not found");
+        }
+        if (!acceptance.enabled()) {
+            throw new ConflictException("A family budget's snapshot can be restored only while changes are accepted "
+                    + "by every member", FamilyRestorePlanner.ACCEPTANCE_OFF);
+        }
+        if (atRevision == null) {
+            throw new InvalidRequestException("Send atRevision from the preview", "AT_REVISION_MISSING");
+        }
+        long head = revisionOf(family);
+        if (head != atRevision) {
+            throw new ConflictException(STALE_MESSAGE, STALE);
+        }
+        long m = jdbc.sql("SELECT revision FROM snapshot WHERE id = :id AND ledger_id = :l")
+                .param("id", snapshotId).param("l", f).query(Long.class).single();
+        jdbc.sql("""
+                SELECT r.id FROM family_record r
+                WHERE r.ledger_id = :f
+                  AND r.id IN (SELECT v.record_id FROM record_version v
+                               WHERE v.ledger_id = :f AND v.revision > :m AND v.record_type = 'FAMILY_RECORD')
+                ORDER BY r.id FOR UPDATE""")
+                .param("f", f).param("m", m).query(Long.class).list();
+        posting.lockLedgers(family);
+
+        RestorePlanner.FamilySnapshotPlan planned = planner.familySnapshot(family, snapshotId);
+        if (!planned.preview().restorable()) {
+            throw new FamilyBlockedException(planned.preview());
+        }
+        // D-1486: the restorer accepts first; the write is his change, which the author rule asks him to be caught up for.
+        accepting.requireCaughtUp(family);
+
+        long before = snapshots.createBeforeFamilyRestore(family, planned.snapshotName(), head);
+        List<FamilyRestoreWriter.Written> written;
+        long revision;
+        try (HistoryContext.Frame frame = HistoryContext.open(Cause.RESTORE, family.userId())) {
+            written = families.write(family, planned.plan(), hook);
+            // A plan that writes nothing still runs in full, at a revision of its own (as D-1372 for a version).
+            revision = history.revisionTaken(f).orElseGet(() -> history.takeRevision(f));
+        }
+
+        Map<String, Integer> counts = planned.preview().counts();
+        long run = jdbc.sql("""
+                INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
+                                         actor_member, counts)
+                VALUES (:l, 'SNAPSHOT', :s, :target, :r, :before, :member, CAST(:counts AS jsonb)) RETURNING id""")
+                .param("l", f).param("s", snapshotId).param("target", m).param("r", revision)
+                .param("before", before).param("member", family.memberId())
+                .param("counts", json(new LinkedHashMap<>(counts))).query(Long.class).single();
+        insertItems(family, run, written.stream()
+                .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("kind", "SNAPSHOT");
+        details.put("snapshotId", snapshotId);
+        details.put("name", planned.snapshotName());
+        details.put("beforeSnapshotId", before);
+        details.put("runId", run);
+        details.put("counts", counts);
+        // The records it wrote (D-1491, D-1494): categories are in the counts, not in "n records".
+        int changed = (int) written.stream().filter(w -> w.type() == RecordType.FAMILY_RECORD).count();
+        details.put("changed", changed);
+        details.put("text", familyRestoreText(planned.snapshotName(), changed));
+        activity.log(family.userId(), f, EVENT, "SNAPSHOT", snapshotId, revision, details);
+        if (!written.isEmpty()) {
+            notifications.familyRestored(f, family.memberId(), revision, changed);
+        }
+        return new Result(run, revision, before, counts, null);
+    }
+
+    /** The Activity line of a family snapshot's restore (D-1491): {@code Restored "<name>": n records changed}. */
+    public static String familyRestoreText(String snapshotName, int changed) {
+        return "Restored \"%s\": %d %s changed".formatted(snapshotName, changed, changed == 1 ? "record" : "records");
     }
 
     /**

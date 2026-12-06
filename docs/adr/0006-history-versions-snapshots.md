@@ -2256,7 +2256,7 @@ shares and FAMILY_MEMBER_NOT_ACTIVE, FAMILY_JOINED_AFTER, FAMILY_RECORD_FROZEN a
 
 Status: design (2026-12-05); part a built (2026-12-05): create, list and get a family budget's snapshots, V27; part b
 built (2026-12-05, section 16.6): the preview, BEFORE_IMPORT family snapshots, D-1474's book restore rule. Part c
-(restore) is designed below and not built. D-1457 to D-1459 are the owner's, D-1461 is Claude's (the
+built (2026-12-06, section 16.7): the restore's write. D-1457 to D-1459 are the owner's, D-1461 is Claude's (the
 owner may change it), D-1462 to D-1468 are the manager's; the owner can overrule any of them. D-1460 is not used.
 
 ### 16.0 The owner's decisions (given)
@@ -2304,7 +2304,8 @@ owner may change it), D-1462 to D-1468 are the manager's; the owner can overrule
 - D-1467 (manager) The restore routes `POST .../snapshots/{sid}/restore-preview` and `.../restore` answer 409
   `FAMILY_RESTORE_UNSUPPORTED` to a member until HIST-5b (a non-member and the switch off: 404).
   `FAMILY_SNAPSHOTS_UNSUPPORTED` is retired from the family snapshot routes; the constant stays for a family
-  category's version restore (HIST-4 part d-2), which still has none.
+  category's version restore (HIST-4 part d-2), which still has none. Superseded: the preview by part b (D-1481), the
+  restore by D-1483 and part c (section 16.7), which no longer answers `FAMILY_RESTORE_UNSUPPORTED`.
 - D-1468 (manager) The personal `SnapshotService` methods keep refusing a family scope; the family variants are separate
   methods of it (`createFamily`, `listFamily`, `getFamily`), which refuse a personal scope.
 - D-1469 (manager) `deploy/rollback.sh` refuses going below V27 from a database at V27 or later while a notification of
@@ -2397,3 +2398,74 @@ Answered by the owner in 16.5 (D-1470 to D-1476).
   it). A dry run and a personal-only import take none. No migration: `snapshot.kind` has no CHECK.
 - D-1485 (manager) Only the family cap counts MANUAL snapshots alone (D-1473); the personal cap and a personal restore's
   room check keep counting every kind, as before.
+
+### 16.7 Part c as built (2026-12-06)
+
+Step 0 (the review of part b): with acceptance on, a record that another member with an account paid from his own
+account (the owner's real setup: the partner pays many family records) was blocked by `FAMILY_SIDE_PLACED` (D-1311)
+whenever the restore would change its date, amount, currency or payer, or remove it. A preview test of exactly that case
+(Dad pays two records from his cash account; after Mum's family snapshot he edits one and deletes the other; Mum,
+caught up, previews) answered `FAMILY_SIDE_PLACED` for the edited record. The write itself didn't need the refusal: with
+acceptance on the posting posts the restorer alone (D-1161) and never reaches another member's link, and that member's
+Accept re-posts his own paying side with the record's amounts on the account it is on (`FamilyPostingService.side`, the
+acting member's original side), or deletes it with a removed record, as after any other member's edit. D-1487 is the
+fix; the test now restores both records and Dad's Accept puts his edited payment back on his cash account and the
+returned record's on his "paid later" (D-1312).
+
+- D-1486 (owner) The restorer's own pending changes in the budget refuse the write with 409 `FAMILY_PENDING_CHANGES`
+  (the author rule, D-1162): he accepts first. The preview stays allowed (D-1482).
+- D-1487 (Claude's; the owner may change it) With acceptance on, `FAMILY_SIDE_PLACED` no longer blocks a record's
+  paying side of another member (the payer's PAYMENT link, a settlement's recorder's side): the write posts the restorer
+  alone and that member's Accept moves or removes his own side. A settlement's other side on its member's account still
+  blocks (the posting would refuse an amount it can't keep, and an edit or delete of the settlement is refused the same
+  way, `requireNotPlaced`). The rule lives in `FamilyRestorePlanner.plan`, which the book restore shares: its family part
+  posts the restorer alone too with acceptance on, so the same fix holds there; with acceptance off both keep D-1311.
+- D-1488 (Claude's) A family snapshot's preview names a member who is no longer ACTIVE once: when the ledger-wide
+  `FAMILY_MEMBER_NOT_ACTIVE` of D-1479 is there, the per-record ones of that code are left out (they name the same
+  members, as only a RESTORED or RETURNED record's payer, payee or share can). The book restore's preview keeps its
+  per-record blockers.
+- D-1489 (Claude's) A snapshot taken for the user (BEFORE_IMPORT, the family BEFORE_RESTORE) is named from the file's or
+  the snapshot's name with every control character, NUL included, taken out, then cut to 80 characters, one fewer where
+  the cut would split a surrogate pair (`SnapshotService.automaticName`); format characters (such as U+202E, U+200B)
+  and line or paragraph separators (U+2028, U+2029) are taken out too (review of part c). The personal BEFORE_RESTORE names keep their
+  cut (their snapshot names hold no control character).
+- D-1490 (Claude's) Data model, no migration: the restore writes one `restore_run` on the family ledger, kind SNAPSHOT,
+  with `snapshot_id` the restored snapshot, `before_snapshot_id` the new BEFORE_RESTORE family snapshot (D-1462's
+  shape: on the budget, made by the restorer's member row, no `snapshot_ledger` row, outside the cap, D-1473, D-1485)
+  and `target_revision` the snapshot's revision, and its `restore_item` rows; V23/V24's columns and CHECK allow it. The
+  notification reuses FAMILY_RESTORED (no new kind, so `notification_kind_check` and `rollback.sh` don't change: the
+  previous image reads the kind, with its old text); `changes_count` is what the restore wrote, and its text names the
+  snapshot, found when it is read by reference (the budget's SNAPSHOT run at the notification's revision, one row by
+  `LATERAL … LIMIT 1`): "Mum
+  restored the family budget's snapshot '<name>': 3 records changed". `deploy/checks/HIST-5.sql` adds one invariant:
+  a family SNAPSHOT run names a snapshot of its budget and a BEFORE_RESTORE snapshot of its budget.
+- D-1491 (Claude's) Activity: one RESTORE event on the budget (every member sees it), subject the snapshot, details
+  `kind` SNAPSHOT, `snapshotId`, `name`, `beforeSnapshotId`, `runId`, `counts`, `changed` (family records written;
+  D-1494) and `text` `Restored "<name>": n records changed` (UI text, built by the api as no UI exists yet). The
+  BEFORE_RESTORE snapshot logs its own SNAPSHOT_CREATED event (kind BEFORE_RESTORE), as a BEFORE_IMPORT one does. Each
+  member's Accept is logged as usual.
+- D-1492 (Claude's) The write, `POST /api/family-ledgers/{ledgerId}/snapshots/{id}/restore` with `{atRevision}`, one
+  READ COMMITTED transaction (`RestoreService.restoreFamilySnapshot`): the access of the family routes (switch off,
+  non-member, LEFT or FORMER: 404); the budget's row FOR NO KEY UPDATE (`HistoryService.lockLedger`, the lock every
+  family writer takes first); an unknown snapshot or another ledger's 404 (D-1483); 409 `FAMILY_ACCEPTANCE_OFF` while
+  acceptance is off (D-1461); 400 `AT_REVISION_MISSING` without a revision; 409 `RESTORE_STALE` when the budget's
+  revision isn't the preview's (of two restores at one revision the second finds it moved); the candidate records FOR
+  UPDATE and the members' personal ledgers (`FamilyPostingService.lockLedgers`); the plan again under the locks
+  (`RestorePlanner.familySnapshot`), 422 with the preview's blockers in the book restore's refusal shape; 409
+  `FAMILY_PENDING_CHANGES` (D-1486); the BEFORE_RESTORE snapshot at the revision read under the lock; the writes through
+  `FamilyRestoreWriter` as the restorer's change (cause RESTORE, his sub); the run, its items, the event and one
+  notification to each other ACTIVE member with an account. Shares are recalculated (D-1458) and imported rows keep their
+  reference with `imported_version` the new version (D-1459, through `FamilyRecordService.restoreRecord` as in the book
+  restore), so the next import treats them as untouched since import. A plan that writes nothing runs in full at a
+  revision of its own, without a notification. The answer is the book restore's result without `families`: `runId`,
+  `revision`, `beforeSnapshotId`, `counts`.
+- D-1493 (manager, after the review of part c) A paying side that D-1487 lets through, on its member's own account in
+  another currency than the target's, whose amount the restore moves, is never rewritten in the record's currency:
+  the restore writes the record's paying side in its own currency (as for any payment without one, D-1312), and at the
+  member's Accept `FamilyPostingService.side` finds his line in another currency than the record's paying side of a
+  restored record and puts the side on his "Payments without a specified account" for him to place, never a blocker.
+  The preview counts it in `paymentLater` (with its note). A side in the target's currency follows the record as
+  D-1487 says. Found by the plan from the side's line currency (one more lateral join in the links statement, no
+  statement per record); with acceptance off D-1311 still blocks.
+- D-1494 (manager) The notification's and the Activity line's "n records" count only family records written; a family
+  category the restore wrote is in the run's and the event's `counts`, not in n.

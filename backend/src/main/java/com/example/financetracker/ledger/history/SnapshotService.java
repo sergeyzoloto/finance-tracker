@@ -46,7 +46,7 @@ public class SnapshotService {
     public static final String HISTORY_INCONSISTENT = "HISTORY_INCONSISTENT";
     /** Kept for what a family budget still has no restore of: a family category's version (HIST-4 part d-2). */
     public static final String FAMILY_UNSUPPORTED = "FAMILY_SNAPSHOTS_UNSUPPORTED";
-    /** A family snapshot's restore, until HIST-5c (D-1467). */
+    /** A family snapshot's restore until HIST-5c (D-1467); no route answers it since part c (D-1483). */
     public static final String FAMILY_RESTORE_UNSUPPORTED = "FAMILY_RESTORE_UNSUPPORTED";
     public static final String RETRY = "SNAPSHOT_RETRY";
     public static final String TOO_MANY_BUDGETS = "SNAPSHOT_TOO_MANY_BUDGETS";
@@ -261,8 +261,7 @@ public class SnapshotService {
         if (familyRevision(budget) <= before) {
             return null;
         }
-        String full = "Before importing '" + fileName + "'";
-        String name = full.length() > NAME_MAX ? full.substring(0, NAME_MAX) : full;
+        String name = automaticName("Before importing '", fileName, "'");
         long id = jdbc.sql("""
                 INSERT INTO snapshot (ledger_id, revision, name, kind, created_by)
                 VALUES (:l, :revision, :name, :kind, :member) RETURNING id""")
@@ -275,6 +274,55 @@ public class SnapshotService {
         details.put("kind", KIND_BEFORE_IMPORT);
         activity.log(budget.userId(), budget.ledgerId(), CREATED, "SNAPSHOT", id, details);
         return id;
+    }
+
+    /**
+     * The BEFORE_RESTORE snapshot of a family snapshot's restore (HIST-5 part c, D-1462's shape, D-1473, D-1485): on the
+     * budget at {@code revision} (read under the restore's lock, before any write), made by the restorer's member row,
+     * named "Before restoring '<snapshot name>'" cut to 80, outside the cap. One SNAPSHOT_CREATED event on the budget
+     * (kind BEFORE_RESTORE in its details), so every member sees it in Activity; no notification of its own (the
+     * restore sends one). The caller holds the budget's row.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public long createBeforeFamilyRestore(LedgerScope budget, String restoredName, long revision) {
+        familyOnly(budget);
+        String name = automaticName("Before restoring '", restoredName, "'");
+        long id = jdbc.sql("""
+                INSERT INTO snapshot (ledger_id, revision, name, kind, created_by)
+                VALUES (:l, :revision, :name, :kind, :member) RETURNING id""")
+                .param("l", budget.ledgerId()).param("revision", revision).param("name", name)
+                .param("kind", KIND_BEFORE_RESTORE).param("member", budget.memberId()).query(Long.class).single();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("snapshotId", id);
+        details.put("name", name);
+        details.put("revision", revision);
+        details.put("kind", KIND_BEFORE_RESTORE);
+        activity.log(budget.userId(), budget.ledgerId(), CREATED, "SNAPSHOT", id, details);
+        return id;
+    }
+
+    /**
+     * The name of a snapshot taken for the user (D-1489): {@code prefix + text + suffix} with every control character
+     * (NUL included), format character (such as U+202E or U+200B) and line or paragraph separator taken out of
+     * {@code text}, cut to {@link #NAME_MAX} characters, one fewer where the cut would split
+     * a surrogate pair. A null text is empty.
+     */
+    public static String automaticName(String prefix, String text, String suffix) {
+        StringBuilder clean = new StringBuilder();
+        (text == null ? "" : text).codePoints().filter(SnapshotService::shown).forEach(clean::appendCodePoint);
+        String full = prefix + clean + suffix;
+        if (full.length() <= NAME_MAX) {
+            return full;
+        }
+        int end = Character.isHighSurrogate(full.charAt(NAME_MAX - 1)) ? NAME_MAX - 1 : NAME_MAX;
+        return full.substring(0, end);
+    }
+
+    /** Whether a code point of a file's or snapshot's name stays in an automatic name (D-1489). */
+    private static boolean shown(int c) {
+        int type = Character.getType(c);
+        return !Character.isISOControl(c) && type != Character.FORMAT && type != Character.LINE_SEPARATOR
+                && type != Character.PARAGRAPH_SEPARATOR;
     }
 
     private static void familyOnly(LedgerScope scope) {

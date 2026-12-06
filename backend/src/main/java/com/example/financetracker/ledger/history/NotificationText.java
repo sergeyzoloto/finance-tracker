@@ -14,7 +14,24 @@ public final class NotificationText {
      * @param count how many changes a FAMILY_CHANGES notification covers; ignored for the other kinds
      */
     public static String of(String kind, String author, Integer count) {
+        return of(kind, author, count, null);
+    }
+
+    /**
+     * As {@link #of(String, String, Integer)}; {@code snapshot} is the name of the family snapshot a FAMILY_RESTORED
+     * notification's restore brought back (HIST-5 part c), null for a book restore's and for every other kind.
+     */
+    public static String of(String kind, String author, Integer count, String snapshot) {
         String who = author == null ? "Someone" : author;
+        if ("FAMILY_RESTORED".equals(kind) && snapshot != null) {
+            int n = count == null ? 0 : count;
+            return "%s restored the family budget's snapshot '%s': %d %s changed".formatted(who, snapshot, n,
+                    n == 1 ? "record" : "records");
+        }
+        return text(kind, who, count);
+    }
+
+    private static String text(String kind, String who, Integer count) {
         return switch (kind) {
             case "FAMILY_CHANGES" -> count == null || count <= 1 ? who + " made a change in the family budget"
                     : who + " made " + count + " changes in the family budget";

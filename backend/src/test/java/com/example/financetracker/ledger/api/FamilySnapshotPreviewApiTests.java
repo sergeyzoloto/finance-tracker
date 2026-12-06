@@ -199,8 +199,9 @@ class FamilySnapshotPreviewApiTests extends FamilyApiTest {
         try {
             JsonNode preview = ok(post(alice, uri + "/snapshots/" + snapshot + "/restore-preview", "{}"));
             assertThat(counts(preview)).isEqualTo(expected("RESTORED", 2));
-            assertThat(blockers(preview)).contains("FAMILY_MEMBER_NOT_ACTIVE - -: 2 records of the snapshot name "
-                    + "Dad, who is no longer in the family budget; restore can't move them to the others",
+            // Once per member (D-1488): no per-record blocker of his besides the budget-wide one.
+            assertThat(blockers(preview)).containsExactly("FAMILY_MEMBER_NOT_ACTIVE - -: 2 records of the snapshot "
+                    + "name Dad, who is no longer in the family budget; restore can't move them to the others",
                     ACCEPTANCE_OFF);
             assertThat(preview.get("restorable").asBoolean()).isFalse();
         } finally {
@@ -224,9 +225,30 @@ class FamilySnapshotPreviewApiTests extends FamilyApiTest {
             assertThat(post(bob, uri + "/snapshots/" + id + "/restore", "{\"atRevision\": 1}")).as("restore of %d", id)
                     .hasStatus(HttpStatus.NOT_FOUND);
         }
-        // This budget's own: the preview answers, the restore is refused with its code until HIST-5c.
+        // This budget's own: the preview answers, the restore is refused while acceptance is off (D-1461).
         ok(post(bob, uri + "/snapshots/" + own + "/restore-preview", "{}"));
         assertThat(body(post(bob, uri + "/snapshots/" + own + "/restore", "{\"atRevision\": 1}"), HttpStatus.CONFLICT)
-                .get("code").asText()).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+                .get("code").asText()).isEqualTo("FAMILY_ACCEPTANCE_OFF");
+    }
+
+    /** D-1479: a member who is FORMER (his data deleted) is named "a former member" in the blocker. */
+    @Test
+    void aFormerMemberIsNamedAsSuch() throws IOException {
+        String halves = "{\"method\": \"PERCENT\", \"shares\": [{\"memberId\": %d, \"basisPoints\": 5000}, "
+                + "{\"memberId\": %d, \"basisPoints\": 5000}]}";
+        JsonNode one = created(post(alice, uri + "/records", expense("2026-09-10", groceries, "30", mum,
+                "\"paymentAccountId\": " + accountId(alice, "CASH") + ",", halves.formatted(mum, kid))));
+        long snapshot = takeSnapshot(alice);
+        edit(alice, one, """
+                {"split": {"method": "ONE_MEMBER", "memberId": %d}}""".formatted(mum));
+        rawSql("UPDATE ledger_member SET status = 'FORMER', role = 'MEMBER', display_name = 'Former member', "
+                + "share_bp = NULL, left_date = DATE '2026-09-20' WHERE id = ?", kid);
+
+        JsonNode preview = preview(alice, snapshot);
+
+        assertThat(counts(preview)).isEqualTo(expected("RESTORED", 1));
+        assertThat(blockers(preview)).containsExactly("FAMILY_MEMBER_NOT_ACTIVE - -: 1 record of the snapshot names "
+                + "a former member, who is no longer in the family budget; restore can't move them to the others",
+                ACCEPTANCE_OFF);
     }
 }

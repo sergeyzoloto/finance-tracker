@@ -648,6 +648,12 @@ public class FamilyPostingService {
         }
         // On the member's own account: re-posted with the record's amounts by the payer or the recorder who acts; else
         // as it is, with the amount its member named, which post() keeps only if nothing else changed (D-8, D-28).
+        if (acting && side.original() && !current.currency().equals(placedIn) && restored(family, recordId)) {
+            // D-1493: a restore moved the amount of a side on an account in another currency (the record's paying side
+            // is in the record's currency now): it goes to the placeholder for its member to place, never rewritten.
+            return placeholderSide(family, side, recordId, date, placed, placedIn, amounts, current.memo(),
+                    current.payeeId());
+        }
         if (acting && side.original()) {
             return ownSide(family, side, recordId, date, current.accountId(), placed, placedIn, amounts,
                     current.memo(), current.counterpartyId(), current.payeeId());

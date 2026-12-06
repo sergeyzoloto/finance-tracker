@@ -1,6 +1,5 @@
 package com.example.financetracker.ledger.api;
 
-import com.example.financetracker.ledger.ConflictException;
 import com.example.financetracker.ledger.access.LedgerAccess;
 import com.example.financetracker.ledger.access.LedgerScope;
 import com.example.financetracker.ledger.family.FamilyRestorePlanner;
@@ -30,8 +29,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Snapshots of the caller's personal ledger (ADR 0006, HIST-4 part 1), for its owner only, and of a family budget, for
- * its ACTIVE members (HIST-5 parts a and b, ADR 0006 section 16); a family snapshot's restore is refused with the code
- * {@code FAMILY_RESTORE_UNSUPPORTED} until HIST-5c.
+ * its ACTIVE members (HIST-5, ADR 0006 section 16).
  */
 @RestController
 @RequestMapping("/api")
@@ -137,19 +135,16 @@ class SnapshotController {
     }
 
     /**
-     * Refused with 409 {@code FAMILY_RESTORE_UNSUPPORTED} for the budget's members until HIST-5c (D-1467), after the
-     * 404 of an unknown snapshot or another ledger's.
+     * Restores a family budget's own snapshot (HIST-5 part c): any ACTIVE member, with acceptance on (else 409
+     * {@code FAMILY_ACCEPTANCE_OFF}); 404 for an unknown snapshot or another ledger's before any other refusal; 409
+     * {@code RESTORE_STALE} if the budget moved past the preview's {@code revision} (sent as {@code atRevision}); 422
+     * with the preview's blockers; 409 {@code FAMILY_PENDING_CHANGES} while the caller has changes to accept there.
      */
     @PostMapping("/family-ledgers/{ledgerId}/snapshots/{id}/restore")
     RestoreService.Result familyRestore(CurrentUser user, HttpServletRequest request, @PathVariable long ledgerId,
             @PathVariable long id, @RequestBody(required = false) RestoreRequest body) throws NoResourceFoundException {
-        snapshots.requireFamily(familyScope(user, request, ledgerId), id);
-        throw familyRestoreUnsupported();
-    }
-
-    private static ConflictException familyRestoreUnsupported() {
-        return new ConflictException("A family budget's snapshot can't be restored yet",
-                SnapshotService.FAMILY_RESTORE_UNSUPPORTED);
+        return restoring.restoreFamilySnapshot(familyScope(user, request, ledgerId), id,
+                body == null ? null : body.atRevision());
     }
 
     /** A refused plan: the rules' problem with the preview's blockers, nothing written. */
@@ -158,18 +153,28 @@ class SnapshotController {
         return blockedProblem(e);
     }
 
+    /** A refused family snapshot's plan: the same problem, with the family preview's blockers and counts. */
+    @ExceptionHandler(RestoreService.FamilyBlockedException.class)
+    org.springframework.http.ResponseEntity<ProblemDetail> familyBlocked(RestoreService.FamilyBlockedException e) {
+        return problem("The family budget's rules are broken", e.preview().blockers(), e.preview().counts());
+    }
+
     /** The 422 of a refused restore, also a version's (HIST-4 part d-1, D-1237). */
     static org.springframework.http.ResponseEntity<ProblemDetail> blockedProblem(RestoreService.BlockedException e) {
         // The personal blockers and every family budget's (HIST-4 part b, D-1352).
-        java.util.List<RestorePlanner.Blocker> blockers = e.preview().allBlockers();
+        return problem("The ledger's rules are broken", e.preview().allBlockers(), e.preview().counts());
+    }
+
+    private static org.springframework.http.ResponseEntity<ProblemDetail> problem(String title,
+            java.util.List<RestorePlanner.Blocker> blockers, Object counts) {
         java.util.List<String> violations = blockers.stream().map(RestorePlanner.Blocker::message).toList();
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY,
                 "The restore is blocked: " + String.join("; ", violations) + ".");
-        problem.setTitle("The ledger's rules are broken");
+        problem.setTitle(title);
         problem.setProperty("violations", violations);
         problem.setProperty("restorable", false);
         problem.setProperty("blockers", blockers);
-        problem.setProperty("counts", e.preview().counts());
+        problem.setProperty("counts", counts);
         return org.springframework.http.ResponseEntity.unprocessableEntity().body(problem);
     }
 

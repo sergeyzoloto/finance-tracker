@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 import com.example.financetracker.ledger.family.FamilyAcceptanceSwitch;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.TestPropertySource;
 
 /**
@@ -123,5 +125,50 @@ class FamilyRestoreImportAcceptingApiTests extends FamilyRestoreImportApiTests {
         assertThat(total(after, "created")).isZero();
         assertThat(ownersRecord(ROW)).isEqualTo(r);
         assertThat(rowThreeRecords()).isEqualTo(1);
+    }
+
+    /**
+     * HIST-5 part c, D-1459: a family snapshot's restore by the partner brings the owner's imported row back with its
+     * import reference, counted as untouched since its import, so the owner's next import of the edited file applies
+     * it again (D-1219: Excel is the source), and of the first file only restamps it.
+     */
+    @Test
+    void aFamilySnapshotsRestoreKeepsExcelTheSource() throws IOException {
+        importedAndClaimed();
+        long r = ownersRecord(ROW);
+        Map<String, Object> first = columns(r);
+        Map<String, List<String>> booksFirst = books(r);
+        catchUp(partner);
+        String budget = "/api/family-ledgers/" + family;
+        long snapshot = body(post(partner, budget + "/snapshots", "{\"name\": \"Before the edit\"}"),
+                HttpStatus.CREATED).get("id").asLong();
+        ownersImport(ownersEditedFile(), false);
+        assertThat(date(r)).isEqualTo(EDITED_DATE);
+
+        catchUp(partner);
+        JsonNode preview = ok(post(partner, budget + "/snapshots/" + snapshot + "/restore-preview", "{}"));
+        assertThat(preview.get("blockers")).isEmpty();
+        ok(post(partner, budget + "/snapshots/" + snapshot + "/restore",
+                "{\"atRevision\": " + preview.get("revision").asLong() + "}"));
+        assertThat(pending(owner)).containsExactly(r);
+        assertThat(date(r)).isEqualTo(FIRST_DATE);
+        Map<String, Object> restored = columns(r);
+        assertThat(restored.get("external_ref")).isEqualTo(first.get("external_ref"));
+        assertThat(restored.get("imported_version")).isEqualTo(restored.get("version"));
+        assertThat(books(r)).isEqualTo(booksFirst);
+
+        JsonNode again = ownersImport(ownersEditedFile(), false);
+        assertThat(sync(again, "replanned")).containsExactly(ROW);
+        assertThat(total(again, "created")).isZero();
+        assertThat(total(again, "conflicts")).isZero();
+        assertThat(date(r)).isEqualTo(EDITED_DATE);
+        assertThat(ownersRecord(ROW)).isEqualTo(r);
+        everyLedgerIsWholeAfterTheImports();
+    }
+
+    private void everyLedgerIsWholeAfterTheImports() throws IOException {
+        catchUp(owner);
+        catchUp(partner);
+        checkHistory(family);
     }
 }

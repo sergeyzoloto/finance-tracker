@@ -118,7 +118,9 @@ public class Notifications {
      * After a book restore wrote records or categories of the family ledger (ADR 0006, 15.5, D-1320, D-1364), in its
      * transaction: FAMILY_RESTORED at the revision it took there, counting what it wrote, to every other ACTIVE member
      * with an account, never the restorer (RECIPIENTS leaves out {@code :actor}, here the restorer). With acceptance on,
-     * their Accept marks it read ({@link #accepted}).
+     * their Accept marks it read ({@link #accepted}). A family snapshot's restore (HIST-5 part c, D-1490) writes the
+     * same kind; its text names the snapshot, found by reference when it is read (the budget's SNAPSHOT run at the
+     * notification's revision), never stored.
      */
     public void familyRestored(long ledgerId, long restorer, long revision, int written) {
         if (!familyOn) {
@@ -185,9 +187,15 @@ public class Notifications {
                 SELECT n.id, n.kind, n.created_at, n.read_at IS NOT NULL AS read, n.ledger_id, n.author_member_id,
                        CASE WHEN a.id IS NULL OR a.status = 'FORMER' THEN 'Former member' ELSE a.display_name END
                            AS author_name,
-                       n.from_revision, n.to_revision, n.changes_count
+                       n.from_revision, n.to_revision, n.changes_count, s.name AS snapshot_name
                 FROM notification n JOIN ledger_member m ON m.id = n.recipient_member_id
                      LEFT JOIN ledger_member a ON a.id = n.author_member_id
+                     LEFT JOIN LATERAL (
+                         SELECT s.name FROM restore_run rr
+                         JOIN snapshot s ON s.id = rr.snapshot_id AND s.ledger_id = rr.ledger_id
+                         WHERE n.kind = 'FAMILY_RESTORED' AND rr.ledger_id = n.ledger_id AND rr.kind = 'SNAPSHOT'
+                           AND rr.revision = n.to_revision
+                         ORDER BY rr.id LIMIT 1) s ON TRUE
                 WHERE m.user_sub = :userId AND m.status = 'ACTIVE'
                 ORDER BY n.created_at DESC, n.id DESC LIMIT :size OFFSET :offset""")
                 .param("userId", userId).param("size", size).param("offset", (long) page * size)
@@ -201,7 +209,7 @@ public class Notifications {
                             row.getBoolean("read"), row.getLong("ledger_id"),
                             authorId == null ? null : new Author(authorId, name),
                             row.getObject("from_revision", Long.class), row.getObject("to_revision", Long.class),
-                            count, NotificationText.of(kind, name, count));
+                            count, NotificationText.of(kind, name, count, row.getString("snapshot_name")));
                 }).list();
         return new NotificationPage(content, page, size, total, (int) ((total + size - 1) / size));
     }

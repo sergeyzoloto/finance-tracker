@@ -138,3 +138,4 @@ snapshots of a family ledger made by a member of another ledger 0
 snapshots of a family ledger of another kind 0
 snapshots of a family ledger whose maker is no member row of it 0
 snapshots of a family ledger ahead of its revision 0
+snapshot runs of a family ledger with a snapshot of another ledger 0

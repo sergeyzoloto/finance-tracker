@@ -242,17 +242,35 @@ public class RestorePlanner {
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FamilyRestorePlanner.FamilySnapshotPreview ofFamilySnapshot(LedgerScope family, long snapshotId) {
+        return familySnapshot(family, snapshotId).preview();
+    }
+
+    /**
+     * A family snapshot's plan for its restore (HIST-5 part c): the snapshot's name, the budget's plan made for every
+     * member's changes (D-1458) and its preview, as {@link #ofFamilySnapshot} answers it.
+     */
+    public record FamilySnapshotPlan(String snapshotName, FamilyRestorePlanner.Plan plan,
+            FamilyRestorePlanner.FamilySnapshotPreview preview) {
+    }
+
+    /** As {@link #ofFamilySnapshot}, with the plan the restore writes. Another ledger's snapshot, or none, is unknown. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FamilySnapshotPlan familySnapshot(LedgerScope family, long snapshotId) {
         if (family.type() != LedgerType.SHARED) {
             throw new IllegalArgumentException("a family snapshot's preview is of a family budget");
         }
-        BookLedger row = jdbc.sql("""
-                SELECT s.revision, l.name FROM snapshot s JOIN ledger l ON l.id = s.ledger_id
+        record Row(BookLedger ledger, String snapshotName) {
+        }
+        Row row = jdbc.sql("""
+                SELECT s.revision, s.name AS snapshot_name, l.name FROM snapshot s JOIN ledger l ON l.id = s.ledger_id
                 WHERE s.id = :id AND s.ledger_id = :l""")
                 .param("id", snapshotId).param("l", family.ledgerId())
-                .query((r, n) -> new BookLedger(family.ledgerId(), r.getLong("revision"), r.getString("name")))
+                .query((r, n) -> new Row(new BookLedger(family.ledgerId(), r.getLong("revision"), r.getString("name")),
+                        r.getString("snapshot_name")))
                 .optional().orElseThrow(() -> new NotFoundException("Snapshot " + snapshotId + " not found"));
-        FamilyPlan plan = family(family, row, true);
-        return families.ofFamilySnapshot(family, plan.plan(), plan.m(), plan.head());
+        FamilyPlan plan = family(family, row.ledger(), true);
+        return new FamilySnapshotPlan(row.snapshotName(), plan.plan(),
+                families.ofFamilySnapshot(family, plan.plan(), plan.m(), plan.head()));
     }
 
     /**

@@ -172,6 +172,8 @@ class ImportApiTests extends LedgerApiTest {
         assertThat(refused.get("errors")).isEmpty();
         assertThat(refused.get("reconciliation")).isEqualTo(dry.get("reconciliation"));
         assertThat(digestOf(owner)).isEqualTo(before);
+        // D-1484: an aborted commit takes no BEFORE_IMPORT snapshot of the budget.
+        assertThat(familySnapshots()).isEmpty();
         assertThat(entries()).isZero();
         assertThat(externalRefs()).isEmpty();
 

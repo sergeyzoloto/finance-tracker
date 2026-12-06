@@ -1,8 +1,8 @@
 -- The stage checks of HIST-5 (family-budget snapshots part a: V27, ADR 0006 section 16), read only; the output must
 -- equal HIST-5.expected. These are HIST-4's lines (unchanged by V27, which replaces one CHECK; V25 and V26 changed no
 -- line of them), then V27's: notification_kind_check by name and the kinds its definition names (by position, D-917,
--- D-912: no constraint's own text), and invariants of family snapshots (D-1462; part b: D-1484) that hold whatever the
--- application writes. No table is added, so numbers.sql is unchanged. No backslash in this file.
+-- D-912: no constraint's own text), and invariants of family snapshots (D-1462; part b: D-1484; part c: D-1490) that
+-- hold whatever the application writes. No table is added, so numbers.sql is unchanged. No backslash in this file.
 SELECT 'flyway latest ' || version || ' ' || description || ' ' || success
 FROM app.flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;
 
@@ -432,3 +432,12 @@ WHERE l.type = 'SHARED'
 SELECT 'snapshots of a family ledger ahead of its revision ' || count(*)
 FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id
 WHERE l.type = 'SHARED' AND s.revision > l.revision;
+
+-- HIST-5 part c (D-1490): a family budget's SNAPSHOT run restores one of that budget's snapshots and has its own
+-- BEFORE_RESTORE snapshot of that budget (a book restore's family run is kind BOOK or VERSION, without either).
+SELECT 'snapshot runs of a family ledger with a snapshot of another ledger ' || count(*)
+FROM app.restore_run r JOIN app.ledger l ON l.id = r.ledger_id
+WHERE l.type = 'SHARED' AND r.kind = 'SNAPSHOT'
+  AND (NOT EXISTS (SELECT FROM app.snapshot s WHERE s.id = r.snapshot_id AND s.ledger_id = r.ledger_id)
+       OR NOT EXISTS (SELECT FROM app.snapshot b WHERE b.id = r.before_snapshot_id AND b.ledger_id = r.ledger_id
+                                                   AND b.kind = 'BEFORE_RESTORE'));

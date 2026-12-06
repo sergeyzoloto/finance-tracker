@@ -13,7 +13,7 @@ import org.springframework.test.context.TestPropertySource;
 
 /**
  * HIST-5 part a with acceptance on (D-1461, D-1464): taking a family budget's snapshot works as with it off, and its
- * notification is no pending change; the restore stays refused with its code.
+ * notification is no pending change; the preview has no acceptance blocker; the restore stays refused with its code.
  */
 @TestPropertySource(properties = FamilyAcceptanceSwitch.PROPERTY + "=true")
 class FamilySnapshotAcceptingApiTests extends FamilyApiTest {
@@ -39,7 +39,13 @@ class FamilySnapshotAcceptingApiTests extends FamilyApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM notification WHERE ledger_id = ? AND recipient_member_id = ? "
                 + "AND kind = 'FAMILY_SNAPSHOT_CREATED'").param(family).param(mum).query(Long.class).single())
                 .isEqualTo(1);
-        assertThat(body(post(alice, uri + "/snapshots/" + snapshot.get("id").asLong() + "/restore-preview", "{}"),
-                HttpStatus.CONFLICT).get("code").asText()).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+        // The preview: nothing changed since, nothing blocks (no FAMILY_ACCEPTANCE_OFF with acceptance on).
+        JsonNode preview = ok(post(alice, uri + "/snapshots/" + snapshot.get("id").asLong() + "/restore-preview",
+                "{}"));
+        assertThat(preview.get("blockers")).isEmpty();
+        assertThat(preview.get("restorable").asBoolean()).isTrue();
+        assertThat(body(post(alice, uri + "/snapshots/" + snapshot.get("id").asLong() + "/restore",
+                "{\"atRevision\": 1}"), HttpStatus.CONFLICT).get("code").asText())
+                .isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
     }
 }

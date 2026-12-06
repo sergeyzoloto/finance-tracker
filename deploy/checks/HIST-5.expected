@@ -135,3 +135,6 @@ restore runs without a before snapshot and a parent 0
 notification_kind_check names FAMILY_CHANGES,FAMILY_IMPORTED,FAMILY_RESTORED,FAMILY_SNAPSHOT_CREATED,MEMBER_JOINED,MEMBER_LEFT,SEAT_CLAIMED
 snapshots of a family ledger with a snapshot_ledger row 0
 snapshots of a family ledger made by a member of another ledger 0
+snapshots of a family ledger of another kind 0
+snapshots of a family ledger whose maker is no member row of it 0
+snapshots of a family ledger ahead of its revision 0

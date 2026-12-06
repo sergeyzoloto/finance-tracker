@@ -212,24 +212,13 @@ public class RestorePlanner {
         }
         Plan personal = compute(scope, "SNAPSHOT", target, targets, false, familyCategories, familyDeltas);
         Preview p = personal.preview();
-        // D-1359: his pending changes block a budget the restore writes to, or whose category a restored personal
-        // entry uses; the categories those entries use are read from the plan's own contents.
-        Set<Long> used = new HashSet<>();
-        personal.changes().get(RecordType.ENTRY).values().stream()
-                .filter(c -> c.outcome() == Outcome.RESTORED || c.outcome() == Outcome.RETURNED)
-                .forEach(c -> postings(c.content()).forEach(posting -> {
-                    Long category = asLong(((Map<?, ?>) posting).get("category"));
-                    if (category != null) {
-                        used.add(category);
-                    }
-                }));
+        // D-1474, D-1477: his pending changes in a budget of the snapshot block the restore, whatever it writes.
         List<FamilyRestorePlanner.BudgetPreview> budgets = null;
         List<Budget> parts = new ArrayList<>();
         if (planned != null) {
             budgets = new ArrayList<>();
             for (FamilyPlan plan : planned) {
-                FamilyRestorePlanner.Plan complete = plan.plan().withPending(plan.plan().categoryIds().stream()
-                        .anyMatch(used::contains));
+                FamilyRestorePlanner.Plan complete = plan.plan().withPending();
                 budgets.add(complete.preview());
                 parts.add(new Budget(plan.scope(), plan.m(), plan.head(), complete));
             }
@@ -243,6 +232,27 @@ public class RestorePlanner {
                 p.blockers(), revisions, budgets == null ? null : List.copyOf(budgets),
                 skipped == null ? null : List.copyOf(skipped));
         return new Plan(book, personal.afterState(), personal.kept(), personal.changes(), List.copyOf(parts));
+    }
+
+    /**
+     * The read-only plan of restoring a family budget's own snapshot (HIST-5 part b, ADR 0006 section 16): every record
+     * and category of the budget back to its state at the snapshot's revision, whoever changed it (D-1458), planned by
+     * {@link FamilyRestorePlanner} as a book restore's budget is (D-1292, D-1459), with D-1475's and D-1461's blockers.
+     * Another ledger's snapshot, or none, is unknown. Nothing is written.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FamilyRestorePlanner.FamilySnapshotPreview ofFamilySnapshot(LedgerScope family, long snapshotId) {
+        if (family.type() != LedgerType.SHARED) {
+            throw new IllegalArgumentException("a family snapshot's preview is of a family budget");
+        }
+        BookLedger row = jdbc.sql("""
+                SELECT s.revision, l.name FROM snapshot s JOIN ledger l ON l.id = s.ledger_id
+                WHERE s.id = :id AND s.ledger_id = :l""")
+                .param("id", snapshotId).param("l", family.ledgerId())
+                .query((r, n) -> new BookLedger(family.ledgerId(), r.getLong("revision"), r.getString("name")))
+                .optional().orElseThrow(() -> new NotFoundException("Snapshot " + snapshotId + " not found"));
+        FamilyPlan plan = family(family, row, true);
+        return families.ofFamilySnapshot(family, plan.plan(), plan.m(), plan.head());
     }
 
     /**
@@ -293,6 +303,14 @@ public class RestorePlanner {
      * DISTINCT ON over the candidates); the rest is {@link FamilyRestorePlanner}'s.
      */
     private FamilyPlan family(LedgerScope family, BookLedger row) {
+        return family(family, row, false);
+    }
+
+    /**
+     * As {@link #family(LedgerScope, BookLedger)}; with {@code everyone} (a family snapshot's restore, D-1458) every
+     * record and category with a version after M is planned, whoever changed it: none is KEPT_OTHER_MEMBER.
+     */
+    private FamilyPlan family(LedgerScope family, BookLedger row, boolean everyone) {
         long f = family.ledgerId();
         long m = row.revision();
         long head = jdbc.sql("SELECT revision FROM ledger WHERE id = :f").param("f", f).query(Long.class).single();
@@ -350,7 +368,8 @@ public class RestorePlanner {
         for (Changed c : changed) {
             Target t = targets.get(new Key(c.type(), c.id()));
             // A family record's removal keeps its content (deleted set); the planner reads the op and the flag.
-            candidates.add(new FamilyRestorePlanner.Candidate(c.type(), c.id(), c.mine(), c.other(),
+            candidates.add(new FamilyRestorePlanner.Candidate(c.type(), c.id(), everyone || c.mine(),
+                    everyone ? null : c.other(),
                     t == null ? null : t.op(), t == null ? null : t.content(), t == null ? null : t.hash(),
                     t == null ? null : t.id(), causes.get(new Key(c.type(), c.id()))));
         }
@@ -446,7 +465,7 @@ public class RestorePlanner {
         // A record changed by someone else is refused as a whole: its family writes don't count for D-1384 (D-1393).
         Plan personal = compute(scope, "VERSION", revision, new TreeMap<>(), true, Map.of(),
                 Boolean.FALSE.equals(after.mine()) ? Map.of() : part.ownDeltas());
-        part = part.withPending(false);
+        part = part.withPending();
         if (Boolean.FALSE.equals(after.mine())) {
             part = part.withBlocker(new Blocker(RecordType.FAMILY_RECORD.name(), recordId, FAMILY_CHANGED_BY_OTHER,
                     "family record %d was changed by %s after this version; it can't be restored".formatted(recordId,

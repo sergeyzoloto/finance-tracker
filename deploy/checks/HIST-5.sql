@@ -1,8 +1,8 @@
 -- The stage checks of HIST-5 (family-budget snapshots part a: V27, ADR 0006 section 16), read only; the output must
 -- equal HIST-5.expected. These are HIST-4's lines (unchanged by V27, which replaces one CHECK; V25 and V26 changed no
 -- line of them), then V27's: notification_kind_check by name and the kinds its definition names (by position, D-917,
--- D-912: no constraint's own text), and invariants of family snapshots (D-1462) that hold whatever the application
--- writes. No table is added, so numbers.sql is unchanged. No backslash in this file.
+-- D-912: no constraint's own text), and invariants of family snapshots (D-1462; part b: D-1484) that hold whatever the
+-- application writes. No table is added, so numbers.sql is unchanged. No backslash in this file.
 SELECT 'flyway latest ' || version || ' ' || description || ' ' || success
 FROM app.flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;
 
@@ -417,3 +417,18 @@ WHERE l.type = 'SHARED' AND EXISTS (SELECT FROM app.snapshot_ledger sl WHERE sl.
 SELECT 'snapshots of a family ledger made by a member of another ledger ' || count(*)
 FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id JOIN app.ledger_member m ON m.id = s.created_by
 WHERE l.type = 'SHARED' AND m.ledger_id <> s.ledger_id;
+
+-- HIST-5 part b, D-1473, D-1484: the kinds a family budget's snapshot has (a BEFORE_IMPORT one since part b), its maker
+-- a member row of that budget (never none), and no revision ahead of its budget's.
+SELECT 'snapshots of a family ledger of another kind ' || count(*)
+FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id
+WHERE l.type = 'SHARED' AND s.kind NOT IN ('MANUAL', 'BEFORE_IMPORT', 'BEFORE_RESTORE');
+
+SELECT 'snapshots of a family ledger whose maker is no member row of it ' || count(*)
+FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id
+WHERE l.type = 'SHARED'
+  AND NOT EXISTS (SELECT FROM app.ledger_member m WHERE m.id = s.created_by AND m.ledger_id = s.ledger_id);
+
+SELECT 'snapshots of a family ledger ahead of its revision ' || count(*)
+FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id
+WHERE l.type = 'SHARED' AND s.revision > l.revision;

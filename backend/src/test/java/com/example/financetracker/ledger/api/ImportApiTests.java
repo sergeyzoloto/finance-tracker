@@ -692,6 +692,47 @@ class ImportApiTests extends LedgerApiTest {
         assertThat(entries()).isZero();
     }
 
+    private List<String> familySnapshots() {
+        return jdbc.sql("SELECT kind || ' ' || name || ' ' || created_by || ' ' || revision FROM snapshot "
+                + "WHERE ledger_id = ? ORDER BY id").param(family).query(String.class).list();
+    }
+
+    /**
+     * D-1473: a committed family import takes one BEFORE_IMPORT snapshot of the budget at its revision before the
+     * import's writes, made by the importer's member row, listed with its kind and logged for every member's Activity;
+     * a dry run keeps none, nor does a commit that changes no family row ({@link #familyRowsNeedTheFamilyBudget}: neither does a personal-only import).
+     */
+    @Test
+    void aFamilyImportTakesABeforeImportSnapshotOfTheBudget() throws IOException {
+        run(null);
+        assertThat(familySnapshots()).isEmpty();
+        long before = jdbc.sql("SELECT revision FROM ledger WHERE id = ?").param(family).query(Long.class).single();
+
+        assertThat(run("false").get("outcome").asText()).isEqualTo("COMMITTED");
+
+        assertThat(familySnapshots()).containsExactly("BEFORE_IMPORT Before importing 'transactions.csv' "
+                + ownerMember + " " + before);
+        JsonNode listed = ok(get(owner, "/api/family-ledgers/" + family + "/snapshots")).get("content").get(0);
+        assertThat(listed.get("kind").asText()).isEqualTo("BEFORE_IMPORT");
+        assertThat(listed.get("createdBy").get("memberId").asLong()).isEqualTo(ownerMember);
+        assertThat(ok(get(owner, "/api/family-ledgers/" + family + "/snapshots/" + listed.get("id").asLong()))
+                .get("counts").get("FAMILY_RECORD").asLong()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM activity_event WHERE ledger_id = ? AND kind = 'SNAPSHOT_CREATED' "
+                + "AND details ->> 'kind' = 'BEFORE_IMPORT' AND subject_id = ?").param(family)
+                .param(listed.get("id").asLong()).query(Long.class).single()).isEqualTo(1);
+        // No notification of its own: the import's FAMILY_IMPORTED tells the others.
+        assertThat(jdbc.sql("SELECT count(*) FROM notification WHERE ledger_id = ? AND kind = 'FAMILY_SNAPSHOT_CREATED'")
+                .param(family).query(Long.class).single()).isZero();
+
+        // The same file again changes no family row: no snapshot and no event (D-1484).
+        long events = jdbc.sql("SELECT count(*) FROM activity_event WHERE ledger_id = ?").param(family)
+                .query(Long.class).single();
+        assertThat(run("false").get("outcome").asText()).isEqualTo("COMMITTED");
+        assertThat(familySnapshots()).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM activity_event WHERE ledger_id = ?").param(family)
+                .query(Long.class).single()).isEqualTo(events);
+    }
+
     /** Family rows without a family budget are errors; the personal rows alone import as before. */
     @Test
     void familyRowsNeedTheFamilyBudget() throws IOException {
@@ -703,6 +744,8 @@ class ImportApiTests extends LedgerApiTest {
         JsonNode personal = ok(importWorkbook(owner, personalRows(), "false"));
         assertThat(personal.get("outcome").asText()).isEqualTo("COMMITTED");
         assertThat(personal.get("family").isNull()).isTrue();
+        // D-1473: it writes no family budget, so it takes no family snapshot.
+        assertThat(familySnapshots()).isEmpty();
         assertThat(personal.get("totals").get("created").asInt()).isEqualTo(9);
     }
 

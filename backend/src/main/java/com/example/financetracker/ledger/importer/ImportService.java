@@ -37,6 +37,7 @@ import com.example.financetracker.ledger.ImportBatchRepository;
 import com.example.financetracker.ledger.history.Cause;
 import com.example.financetracker.ledger.history.HistoryContext;
 import com.example.financetracker.ledger.history.HistoryService;
+import com.example.financetracker.ledger.history.SnapshotService;
 import com.example.financetracker.ledger.history.Notifications;
 import com.example.financetracker.ledger.Json;
 import com.example.financetracker.ledger.LedgerCategory;
@@ -150,13 +151,16 @@ public class ImportService {
     private final Notifications notifications;
     private final HistoryService history;
     private final FamilyPostingService familyPosting;
+    private final SnapshotService snapshots;
 
     ImportService(AccountRepository accounts, LedgerCategoryRepository categories,
             CounterpartyRepository counterparties, ImportBatchRepository batches, EntryService entries,
             ReportService reports, LedgerAccess access, FamilySwitch familySwitch, FamilyLedgerService familyLedgers,
             FamilyRecordService records, FamilyImportSync familySync, FamilyAcceptance acceptance,
             ExportService exports, JdbcClient jdbc, ObjectMapper json, PlatformTransactionManager transactionManager,
-            Notifications notifications, HistoryService history, FamilyPostingService familyPosting) {
+            Notifications notifications, HistoryService history, FamilyPostingService familyPosting,
+            SnapshotService snapshots) {
+        this.snapshots = snapshots;
         this.notifications = notifications;
         this.history = history;
         this.familyPosting = familyPosting;
@@ -207,6 +211,9 @@ public class ImportService {
                 if (report.outcome() != Outcome.COMMITTED) {
                     status.setRollbackOnly();
                 } else if (run.family != null) {
+                    // D-1473, D-1484: a BEFORE_IMPORT snapshot of the budget if the commit wrote to it.
+                    snapshots.createBeforeImport(run.family.scope(), request.transactions().name(),
+                            run.familyRevisionBefore);
                     // Once per commit, in its transaction (D-1105), if it changed the family budget.
                     notifications.familyImported(run.family.scope().ledgerId(), run.family.scope().memberId());
                 }
@@ -390,6 +397,8 @@ public class ImportService {
         private Map<String, Long> familyCategoryIds = Map.of();
         private Chart chart;
         private FamilyContext family;
+        /** The family budget's revision before the commit's writes (D-1484); null for a dry run or no budget. */
+        private Long familyRevisionBefore;
         private long batchId;
         private int writes;
         /** D-1173: the family rows a lagging uploader's dry run didn't check, since the author rule refused them. */
@@ -444,6 +453,9 @@ public class ImportService {
             if (commit && family != null) {
                 // D-1164: a lagging actor's commit gets the author rule's 409 before any row is written.
                 acceptance.requireCaughtUpLocked(family.scope());
+                // D-1473, D-1484: the budget's revision before any write, under the locks; the snapshot at it is
+                // taken at the end of the commit if the import wrote to the budget.
+                familyRevisionBefore = snapshots.familyRevision(family.scope());
             }
             if (!commit && family != null) {
                 // A lagging uploader's dry run says what their commit would wait for; it doesn't fail the run.

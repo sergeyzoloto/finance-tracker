@@ -15,7 +15,8 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
  * HIST-5 part a (ADR 0006 section 16, D-1457, D-1462 to D-1468) through the API: any ACTIVE member takes a family
  * budget's snapshot (a snapshot row on the family ledger, made by his member row, no snapshot_ledger row); its name's
  * rules, its counts, the SNAPSHOT_CREATED event every member sees, the notification to the others; the paged list and
- * one snapshot; 404 for a non-member, a member who left and another ledger's snapshot; the restore's 409 until HIST-5b.
+ * one snapshot; 404 for a non-member, a member who left and another ledger's snapshot; the restore's 409 until HIST-5c;
+ * the cap of 1,000 counts MANUAL ones only (D-1473, D-1476). The preview is {@link FamilySnapshotPreviewApiTests}'s.
  * {@link FamilySnapshotAcceptingApiTests} takes one with acceptance on.
  */
 class FamilySnapshotApiTests extends FamilyApiTest {
@@ -32,15 +33,15 @@ class FamilySnapshotApiTests extends FamilyApiTest {
         return jdbc.sql("SELECT revision FROM ledger WHERE id = ?").param(ledger).query(Long.class).single();
     }
 
-    JsonNode create(String user, String body) throws IOException {
+    private JsonNode takeSnapshot(String user, String body) throws IOException {
         return body(post(user, uri + "/snapshots", body), HttpStatus.CREATED);
     }
 
-    private String code(MvcTestResult result, HttpStatus status) throws IOException {
+    private String codeOf(MvcTestResult result, HttpStatus status) throws IOException {
         return body(result, status).get("code").asText();
     }
 
-    private static List<JsonNode> elements(JsonNode array, String field, String value) {
+    private static List<JsonNode> withText(JsonNode array, String field, String value) {
         List<JsonNode> found = new ArrayList<>();
         array.forEach(node -> {
             if (value.equals(node.get(field).asText())) {
@@ -56,7 +57,7 @@ class FamilySnapshotApiTests extends FamilyApiTest {
         created(post(alice, uri + "/records", expense("2026-09-11", rent, "12", kid, "")));
         long before = revision(family);
 
-        JsonNode snapshot = create(alice, """
+        JsonNode snapshot = takeSnapshot(alice, """
                 {"name": "  Before the holidays  "}""");
 
         long id = snapshot.get("id").asLong();
@@ -86,26 +87,26 @@ class FamilySnapshotApiTests extends FamilyApiTest {
 
     @Test
     void theNameIsTrimmedAtMostEightyCharactersWithoutControlCharacters() throws IOException {
-        assertThat(create(alice, null).get("name").asText()).matches("Snapshot \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
-        assertThat(create(bob, """
+        assertThat(takeSnapshot(alice, null).get("name").asText()).matches("Snapshot \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
+        assertThat(takeSnapshot(bob, """
                 {"name": "   "}""").get("name").asText()).matches("Snapshot \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
-        assertThat(create(alice, """
+        assertThat(takeSnapshot(alice, """
                 {"name": "%s"}""".formatted("x".repeat(80))).get("name").asText()).hasSize(80);
-        assertThat(code(post(alice, uri + "/snapshots", """
+        assertThat(codeOf(post(alice, uri + "/snapshots", """
                 {"name": "%s"}""".formatted("x".repeat(81))), HttpStatus.BAD_REQUEST))
                 .isEqualTo("SNAPSHOT_NAME_INVALID");
-        assertThat(code(post(alice, uri + "/snapshots", """
+        assertThat(codeOf(post(alice, uri + "/snapshots", """
                 {"name": "a\\u0007b"}"""), HttpStatus.BAD_REQUEST)).isEqualTo("SNAPSHOT_NAME_INVALID");
         assertThat(count("SELECT count(*) FROM snapshot WHERE ledger_id = ?", family)).isEqualTo(3);
     }
 
     @Test
     void everyMemberSeesTheEventAndTheOthersAreNotified() throws IOException {
-        long id = create(alice, """
+        long id = takeSnapshot(alice, """
                 {"name": "Week one"}""").get("id").asLong();
 
         for (String user : List.of(alice, bob)) {
-            List<JsonNode> events = elements(ok(get(user, "/api/activity?size=200")).get("content"), "kind",
+            List<JsonNode> events = withText(ok(get(user, "/api/activity?size=200")).get("content"), "kind",
                     "SNAPSHOT_CREATED");
             assertThat(events).as(user).hasSize(1);
             assertThat(events.get(0).get("ledgerId").asLong()).isEqualTo(family);
@@ -113,14 +114,14 @@ class FamilySnapshotApiTests extends FamilyApiTest {
             assertThat(events.get(0).get("details").get("name").asText()).isEqualTo("Week one");
             assertThat(events.get(0).get("actor").get("name").asText()).isEqualTo("Mum");
         }
-        List<JsonNode> bobs = elements(ok(get(bob, "/api/notifications")).get("content"), "kind",
+        List<JsonNode> bobs = withText(ok(get(bob, "/api/notifications")).get("content"), "kind",
                 "FAMILY_SNAPSHOT_CREATED");
         assertThat(bobs).hasSize(1);
         assertThat(bobs.get(0).get("ledgerId").asLong()).isEqualTo(family);
         assertThat(bobs.get(0).get("author").get("memberId").asLong()).isEqualTo(mum);
         assertThat(bobs.get(0).get("text").asText()).isEqualTo("Mum took a snapshot of the family budget");
         assertThat(bobs.get(0).get("read").asBoolean()).isFalse();
-        assertThat(elements(ok(get(alice, "/api/notifications")).get("content"), "kind", "FAMILY_SNAPSHOT_CREATED"))
+        assertThat(withText(ok(get(alice, "/api/notifications")).get("content"), "kind", "FAMILY_SNAPSHOT_CREATED"))
                 .isEmpty();
         // Kid has no account: no notification for him.
         assertThat(count("SELECT count(*) FROM notification WHERE ledger_id = ? AND kind = 'FAMILY_SNAPSHOT_CREATED'",
@@ -129,9 +130,9 @@ class FamilySnapshotApiTests extends FamilyApiTest {
 
     @Test
     void theListIsPagedNewestFirst() throws IOException {
-        long first = create(alice, "{\"name\": \"one\"}").get("id").asLong();
-        long second = create(bob, "{\"name\": \"two\"}").get("id").asLong();
-        long third = create(alice, "{\"name\": \"three\"}").get("id").asLong();
+        long first = takeSnapshot(alice, "{\"name\": \"one\"}").get("id").asLong();
+        long second = takeSnapshot(bob, "{\"name\": \"two\"}").get("id").asLong();
+        long third = takeSnapshot(alice, "{\"name\": \"three\"}").get("id").asLong();
 
         JsonNode page = ok(get(bob, uri + "/snapshots?page=0&size=2"));
         assertThat(page.get("total").asLong()).isEqualTo(3);
@@ -150,7 +151,7 @@ class FamilySnapshotApiTests extends FamilyApiTest {
 
     @Test
     void personalAndFamilySnapshotsStayApart() throws IOException {
-        long familyOne = create(alice, "{}").get("id").asLong();
+        long familyOne = takeSnapshot(alice, "{}").get("id").asLong();
         long book = body(post(alice, "/api/snapshots", "{}"), HttpStatus.CREATED).get("id").asLong();
 
         assertThat(ids(ok(get(alice, "/api/snapshots")).get("content"))).containsExactly(book);
@@ -172,7 +173,7 @@ class FamilySnapshotApiTests extends FamilyApiTest {
 
     @Test
     void aNonMemberAndAMemberWhoLeftGet404() throws IOException {
-        long id = create(alice, "{}").get("id").asLong();
+        long id = takeSnapshot(alice, "{}").get("id").asLong();
         String stranger = newUser();
         ok(get(stranger, "/api/accounts"));
         for (String user : List.of(stranger)) {
@@ -182,7 +183,7 @@ class FamilySnapshotApiTests extends FamilyApiTest {
             assertThat(post(user, uri + "/snapshots/" + id + "/restore-preview", "{}")).hasStatus(HttpStatus.NOT_FOUND);
             assertThat(post(user, uri + "/snapshots/" + id + "/restore", "{}")).hasStatus(HttpStatus.NOT_FOUND);
         }
-        long bobs = create(bob, "{}").get("id").asLong();
+        long bobs = takeSnapshot(bob, "{}").get("id").asLong();
 
         assertThat(delete(bob, uri + "/members/me")).hasStatus(HttpStatus.NO_CONTENT);
 
@@ -195,13 +196,11 @@ class FamilySnapshotApiTests extends FamilyApiTest {
     }
 
     @Test
-    void theRestoreIsRefusedWithACodeUntilHist5b() throws IOException {
-        long id = create(alice, "{}").get("id").asLong();
+    void theRestoreIsRefusedWithACodeUntilHist5c() throws IOException {
+        long id = takeSnapshot(alice, "{}").get("id").asLong();
         long runs = count("SELECT count(*) FROM restore_run WHERE ledger_id = ?", family);
         for (String user : List.of(alice, bob)) {
-            assertThat(code(post(user, uri + "/snapshots/" + id + "/restore-preview", "{}"), HttpStatus.CONFLICT))
-                    .isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
-            assertThat(code(post(user, uri + "/snapshots/" + id + "/restore", "{\"atRevision\": 1}"),
+            assertThat(codeOf(post(user, uri + "/snapshots/" + id + "/restore", "{\"atRevision\": 1}"),
                     HttpStatus.CONFLICT)).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
         }
         assertThat(count("SELECT count(*) FROM restore_run WHERE ledger_id = ?", family)).isEqualTo(runs);
@@ -212,9 +211,22 @@ class FamilySnapshotApiTests extends FamilyApiTest {
     void theThousandAndFirstIsRefused() throws IOException {
         jdbc.sql("INSERT INTO snapshot (ledger_id, revision, name, kind) "
                 + "SELECT ?, 0, 'Old', 'MANUAL' FROM generate_series(1, 1000)").param(family).update();
-        assertThat(code(post(bob, uri + "/snapshots", "{}"), HttpStatus.CONFLICT)).isEqualTo("SNAPSHOT_LIMIT_REACHED");
+        assertThat(codeOf(post(bob, uri + "/snapshots", "{}"), HttpStatus.CONFLICT)).isEqualTo("SNAPSHOT_LIMIT_REACHED");
         assertThat(ok(get(bob, uri + "/snapshots?size=200")).get("totalPages").asInt()).isEqualTo(5);
         assertThat(count("SELECT count(*) FROM notification WHERE ledger_id = ? AND kind = 'FAMILY_SNAPSHOT_CREATED'",
                 family)).isZero();
+    }
+
+    @Test
+    void snapshotsTakenForAnImportOrARestoreDontCountTowardTheCap() throws IOException {
+        jdbc.sql("INSERT INTO snapshot (ledger_id, revision, name, kind) "
+                + "SELECT ?, 0, 'Old', 'MANUAL' FROM generate_series(1, 999)").param(family).update();
+        jdbc.sql("INSERT INTO snapshot (ledger_id, revision, name, kind) "
+                + "SELECT ?, 0, 'Before', k FROM generate_series(1, 5), unnest(ARRAY['BEFORE_IMPORT', "
+                + "'BEFORE_RESTORE']) k").param(family).update();
+        long thousandth = takeSnapshot(bob, "{}").get("id").asLong();
+        assertThat(codeOf(post(bob, uri + "/snapshots", "{}"), HttpStatus.CONFLICT)).isEqualTo("SNAPSHOT_LIMIT_REACHED");
+        assertThat(ok(get(bob, uri + "/snapshots?size=1")).get("total").asLong()).isEqualTo(1010);
+        assertThat(ok(get(alice, uri + "/snapshots/" + thousandth)).get("kind").asText()).isEqualTo("MANUAL");
     }
 }

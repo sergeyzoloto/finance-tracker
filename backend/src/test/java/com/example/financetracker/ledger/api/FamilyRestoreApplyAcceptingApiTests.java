@@ -24,9 +24,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /**
- * {@link FamilyRestoreApplyApiTests} with acceptance on (D-1321, D-1359, D-1360): the restore posts only the restorer
- * and moves his counter; the other members' records are pending and their Accept posts them (a gone payment to their
- * "paid later") and reads the FAMILY_RESTORED notification. Pending changes block only a budget the restore touches.
+ * {@link FamilyRestoreApplyApiTests} with acceptance on (D-1321, D-1360, D-1474, D-1477): the restore posts only the
+ * restorer and moves his counter; the other members' records are pending and their Accept posts them (a gone payment to their
+ * "paid later") and reads the FAMILY_RESTORED notification. Pending changes in a budget of the snapshot block it.
  * After each test everybody accepts and the invariants of acceptance hold.
  */
 @TestPropertySource(properties = FamilyAcceptanceSwitch.PROPERTY + "=true")
@@ -180,7 +180,7 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
         }
     }
 
-    // --- D-1359: pending changes block only where the restore touches ---
+    // --- D-1474, D-1477: pending changes in a budget of the snapshot block the restore ---
 
     @Test
     void pendingChangesBlockABudgetTheRestoreWritesTo() throws IOException {
@@ -220,7 +220,7 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
     }
 
     @Test
-    void pendingChangesElsewhereDontBlockAPersonalOnlyRestore() throws IOException {
+    void pendingChangesBlockEvenAPersonalOnlyRestore() throws IOException {
         JsonNode entry = newEntry(alice, """
                 {"kind": "EXPENSE", "entryDate": "2026-09-10", "memo": "one", "accountId": %d,
                  "currency": "EUR", "amount": "5.00", "categoryId": %d}""".formatted(accountId(alice, "CASH"),
@@ -232,9 +232,13 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
                 personalCategory(alice, "BOOKS"))));
         record(bob, "2026-09-11", groceries, "20", kid, "");
 
-        Done done = restore(alice, snapshot);
+        JsonNode preview = preview(alice, snapshot);
 
+        assertThat(blockers(preview)).containsExactly("FAMILY_PENDING_CHANGES: Accept the 1 pending change in 'Home' "
+                + "first");
+        assertThat(restoreWith(alice, snapshot, at(preview))).hasStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+        catchUp(alice);
+        Done done = restore(alice, snapshot);
         assertThat(done.result().get("counts").get("RESTORED").asInt()).isEqualTo(1);
-        assertThat(done.result().has("families")).isFalse();
     }
 }

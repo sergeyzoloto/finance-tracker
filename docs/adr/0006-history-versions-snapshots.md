@@ -2254,8 +2254,9 @@ shares and FAMILY_MEMBER_NOT_ACTIVE, FAMILY_JOINED_AFTER, FAMILY_RECORD_FROZEN a
 
 ## 16. HIST-5: family-budget snapshots
 
-Status: design (2026-12-05); part a built (2026-12-05): create, list and get a family budget's snapshots, V27. Parts b
-(preview) and c (restore) are designed below and not built. D-1457 to D-1459 are the owner's, D-1461 is Claude's (the
+Status: design (2026-12-05); part a built (2026-12-05): create, list and get a family budget's snapshots, V27; part b
+built (2026-12-05, section 16.6): the preview, BEFORE_IMPORT family snapshots, D-1474's book restore rule. Part c
+(restore) is designed below and not built. D-1457 to D-1459 are the owner's, D-1461 is Claude's (the
 owner may change it), D-1462 to D-1468 are the manager's; the owner can overrule any of them. D-1460 is not used.
 
 ### 16.0 The owner's decisions (given)
@@ -2331,9 +2332,68 @@ after a snapshot sees it too (open question 1).
 
 ### 16.4 Open questions for the owner
 
+Answered by the owner in 16.5 (D-1470 to D-1476).
+
+
 1. Does a member who joined later see the snapshots taken before he joined (part a: yes)?
 2. Can a family snapshot be deleted or renamed, and by whom?
 3. Should a family import take a BEFORE_IMPORT family snapshot?
 4. How does a pending family restore meet a member's book restore (FAMILY_PENDING_CHANGES)?
 5. What does a restore do with the records and shares of a member who left after the snapshot?
 6. Is 1,000 per budget the right cap?
+
+### 16.5 The owner's answers (2026-12-05)
+
+- D-1470 The create cap's race (two snapshots at once may both pass it, as D-1197) is accepted, not fixed.
+- D-1471 A member who joined later sees the snapshots taken before he joined (question 1).
+- D-1472 A family snapshot can be neither deleted nor renamed for now; deletion comes later with retention rules
+  (question 2).
+- D-1473 Every family import takes an automatic BEFORE_IMPORT family snapshot of each family budget it writes to, in the
+  same transaction as the import commit; BEFORE_IMPORT and BEFORE_RESTORE snapshots don't count toward the cap of 1,000
+  (question 3).
+- D-1474 A member's book restore is blocked with FAMILY_PENDING_CHANGES while he has unaccepted family changes; he
+  accepts first (question 4).
+- D-1475 If the snapshot holds records or shares of a member who is no longer ACTIVE, the family restore (and its
+  preview, as a blocker) is blocked; the blocker names the member and the number of records; no silent reallocation
+  (question 5).
+- D-1476 The cap of 1,000 per budget stays (question 6).
+
+### 16.6 Part b as built (2026-12-05)
+
+- D-1477 (manager) D-1474 widens D-1359, which it supersedes: the book restore's preview and write are blocked with
+  FAMILY_PENDING_CHANGES whenever the member has any pending change in a family budget of the snapshot he is ACTIVE in,
+  whether or not the plan writes there (`FamilyRestorePlanner.Plan.withPending()`).
+- D-1478 (manager) The same rule holds for a family record's version restore (`ofFamilyVersion`), which used the old
+  rule with "no personal use": one rule, one method.
+- D-1479 (manager) D-1475 is read as: a record the restore would write back (RESTORED or RETURNED) whose snapshot
+  content names a member who is not ACTIVE now, as payer, payee or with a share that isn't 0. Records the restore leaves
+  alone aren't reallocated, so they don't block. One ledger-wide blocker per such member (code
+  FAMILY_MEMBER_NOT_ACTIVE, no record type or id), its message with his display name ("a former member" once FORMER)
+  and the number of records; the per-record blockers of section 15 (FAMILY_MEMBER_NOT_ACTIVE, FAMILY_RECORD_FROZEN)
+  stay as they are.
+- D-1480 (manager) D-1461's gate in the preview is a ledger-wide blocker FAMILY_ACCEPTANCE_OFF while the acceptance
+  switch is off: the preview still answers 200 with the whole plan, `restorable` false.
+- D-1481 (manager) `POST /api/family-ledgers/{ledgerId}/snapshots/{id}/restore-preview` answers a book preview's budget
+  part with a header: `kind` SNAPSHOT, `ledgerId`, `name`, `revision` (the budget's revision the preview was made at,
+  for the restore of part c), `targetRevision` (the snapshot's), `restorable`, `counts` (the outcomes of section 15;
+  KEPT_OTHER_MEMBER is always 0), `items`, `paymentLater`, `paymentLaterNote`, `recalculated`, `blockers`. Every record
+  and category changed after the snapshot is planned whoever changed it (D-1458), by the book planner's family part
+  with `everyone` set (`RestorePlanner.ofFamilySnapshot`, `FamilyRestorePlanner.ofFamilySnapshot`); its other blockers
+  (frozen, side placed, joined after, category missing, key collision, HISTORY_INCONSISTENT) are section 15's.
+- D-1482 (manager) The caller's own pending changes don't block the family preview; part c decides how the write meets
+  them.
+- D-1483 (manager) An unknown snapshot id, or one of another ledger (a personal one or another budget's), answers 404 on
+  both family routes before any other refusal; the restore route still answers 409 FAMILY_RESTORE_UNSUPPORTED for this
+  budget's snapshot (D-1467).
+- D-1484 (manager) The BEFORE_IMPORT snapshot (`SnapshotService.createBeforeImport`) is taken only for a family budget
+  the commit wrote to, as D-1473 says: the import reads the budget's revision under its locks, after the author check
+  and before any write (`familyRevision`), and at the end of a committed run, in the same transaction, takes the
+  snapshot at that revision if the budget's revision moved (every family record, share or category write takes a
+  revision; an import that changes no family row moves none and takes no snapshot and no event). A snapshot is a
+  revision, so taking the row after the writes holds exactly the state before them, and nobody sees it before the
+  commit; an aborted commit takes none. Created by the importer's member row, named "Before importing '<file name>'"
+  (cut to 80, as a BEFORE_RESTORE name), with one SNAPSHOT_CREATED event on the budget (details kind BEFORE_IMPORT)
+  that every member sees in Activity, no notification of its own and no history check (an import is never refused for
+  it). A dry run and a personal-only import take none. No migration: `snapshot.kind` has no CHECK.
+- D-1485 (manager) Only the family cap counts MANUAL snapshots alone (D-1473); the personal cap and a personal restore's
+  room check keep counting every kind, as before.

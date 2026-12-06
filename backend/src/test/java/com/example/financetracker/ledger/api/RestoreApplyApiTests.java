@@ -863,10 +863,11 @@ class RestoreApplyApiTests extends FamilyApiTest {
     }
 
     @Test
-    void aFamilySnapshotIsRefusedAndAnotherUsersIsUnknown() throws IOException {
+    void aPersonalSnapshotThroughAFamilyPathAndAnotherUsersAreUnknown() throws IOException {
         long snapshot = snapshot(alice, "Mine");
-        assertThat(body(post(alice, uri + "/snapshots/" + snapshot + "/restore", "{\"atRevision\": 1}"),
-                HttpStatus.CONFLICT).get("code").asText()).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+        // HIST-5b (D-1483): unknown in the family budget before any other refusal.
+        assertThat(post(alice, uri + "/snapshots/" + snapshot + "/restore", "{\"atRevision\": 1}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
         assertThat(restoreAt(bob, snapshot, revision(ledgerOf(bob)))).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(post(alice, "/api/snapshots/" + snapshot + "/restore", "{}")).hasStatus(HttpStatus.BAD_REQUEST);
     }

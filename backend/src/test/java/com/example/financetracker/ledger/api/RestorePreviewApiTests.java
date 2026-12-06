@@ -356,8 +356,9 @@ class RestorePreviewApiTests extends FamilyApiTest {
                 .get("id").asLong() + "/versions/99/restore-preview", "{}")).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(post(alice, "/api/history/NOPE/1/versions/1/restore-preview", "{}"))
                 .hasStatus(HttpStatus.BAD_REQUEST);
-        assertThat(code(post(alice, uri + "/snapshots/" + snapshot + "/restore-preview", "{}"),
-                HttpStatus.CONFLICT)).isEqualTo("FAMILY_RESTORE_UNSUPPORTED");
+        // HIST-5b (D-1483): a personal snapshot's id through a family budget's path is unknown there.
+        assertThat(post(alice, uri + "/snapshots/" + snapshot + "/restore-preview", "{}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
         // Part d-2 (D-1385): a family record not in one of his budgets answers as missing; a family category has none.
         assertThat(post(alice, "/api/history/FAMILY_RECORD/1/versions/1/restore-preview", "{}"))
                 .hasStatus(HttpStatus.NOT_FOUND);

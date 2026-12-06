@@ -3,6 +3,29 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-05 · HIST-5b: family snapshot restore preview, BEFORE_IMPORT family snapshots (D-1470 to D-1485)
+
+Committed as `feat(history): family snapshot restore preview, BEFORE_IMPORT family snapshots, pending changes block restores (HIST-5b, D-1470–D-1485)`, the commit that adds this entry.
+
+**Changes**
+- ADR 0006 section 16: the owner's answers D-1470 (create-cap race accepted), D-1471 (later members see earlier snapshots), D-1472 (no delete or rename yet), D-1473 (BEFORE_IMPORT family snapshot; BEFORE_IMPORT and BEFORE_RESTORE outside the cap), D-1474 (book restore blocked by pending family changes), D-1475 (inactive member blocks a family restore), D-1476 (cap 1000 stays); 16.6 "Part b as built" with the manager's D-1477 to D-1485.
+- Manager decisions: D-1477 any pending change in a budget of the snapshot blocks a book restore preview and write with `FAMILY_PENDING_CHANGES` (supersedes D-1359); D-1478 the same for a family record's version restore; D-1479 D-1475 counts only RESTORED or RETURNED records whose snapshot content names a non-ACTIVE member (payer, payee or a share that isn't 0), one budget-wide `FAMILY_MEMBER_NOT_ACTIVE` blocker per member with the record count; D-1480 with acceptance off the preview answers 200 with a `FAMILY_ACCEPTANCE_OFF` blocker; D-1481 the preview's response `FamilySnapshotPreview` reuses the book planner (`everyone` flag); D-1482 the caller's own pending changes don't block the family preview (left to HIST-5c); D-1483 unknown or another ledger's snapshot is 404 on both family routes, before the restore route's 409 `FAMILY_RESTORE_UNSUPPORTED`; D-1484 BEFORE_IMPORT is taken in the import's transaction at the revision read before any write, only when the commit moved the budget's revision, with a `SNAPSHOT_CREATED` event and no notification; D-1485 only the family cap counts MANUAL alone.
+- `POST /api/family-ledgers/{ledgerId}/snapshots/{id}/restore-preview` (read-only, any ACTIVE member). `SnapshotService.getFamily` reads the row once; `requireFamily`, `familyRevision`, `createBeforeImport`. `ImportService` takes the BEFORE_IMPORT snapshot. No migration.
+- `deploy/checks/HIST-5.sql` and `HIST-5.expected`: three read-only checks of family snapshots (kind, maker is a member row of the budget, revision not ahead). `docs/claude/backend-map.md`.
+- Tests: new `FamilySnapshotPreviewApiTests`; updated `FamilySnapshotApiTests` (tidied), `FamilySnapshotAcceptingApiTests`, `FamilyRestorePreviewAcceptingApiTests`, `FamilyRestoreApplyAcceptingApiTests`, `ImportApiTests`, `RestorePreviewApiTests`, `RestoreApplyApiTests`.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: first run exit 1, `Tests run: 1142, Failures: 1, Errors: 0, Skipped: 0` (`OwnSideImportApiTests`: a no-change import took a snapshot), fixed by D-1484's final form; second run exit 0, `Tests run: 1142, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 545 s.
+- Developer's targeted runs: 27 classes exit 0, `Tests run: 328, Failures: 0, Errors: 0, Skipped: 0`; after the fix 14 classes exit 0, `Tests run: 131, Failures: 0, Errors: 0, Skipped: 0`.
+- `deploy/tests/run.sh`: exit 0, 172 passed, 0 failed. `deploy/tests/mutate.sh`: exit 0, every mutation caught. New HIST-5 checks tried in a throwaway Postgres container (0, and 1 with a bad row).
+- Strict review: APPROVED, nine minors, not fixed (below).
+- e2e not run: no UI and no flow the e2e suite covers changed.
+
+**Open**
+- Owner to confirm D-1477 to D-1485, above all D-1479 (narrower than the wording of D-1475).
+- Review minors: per-record and budget-wide `FAMILY_MEMBER_NOT_ACTIVE` both reported; a loose `contains` in `FamilySnapshotPreviewApiTests`; a stale D-1359 comment and the unused `Plan.categoryIds` in `FamilyRestorePlanner`; no in-transaction membership re-check in the preview; the import file name goes into the snapshot name unchecked (control characters, null, surrogate split at 80); tests missing for an aborted commit, the "a former member" label, another member with an account as payer (SIDE_PLACED may block most real family restores, HIST-5c), D-1459 columns; ADR 16.1 D-1467 lacks a pointer to D-1483, long Javadoc lines.
+- HIST-5c (restore write, acceptance delivery). Not pushed.
+
 ## 2026-12-05 · HIST-5a: family-budget snapshots, create and list (D-1457 to D-1469)
 
 Committed as `feat(history): family-budget snapshots, create and paged list, ADR 0006 HIST-5 amendment (HIST-5a, D-1461–D-1469)`, the commit that adds this entry.

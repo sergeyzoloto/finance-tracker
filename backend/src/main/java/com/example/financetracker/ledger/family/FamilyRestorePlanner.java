@@ -150,13 +150,11 @@ public class FamilyRestorePlanner {
         }
 
         /**
-         * The plan with FAMILY_PENDING_CHANGES when he has pending changes in the budget and the plan writes there, or a
-         * restored personal entry uses one of its categories (D-1359); a budget the restore leaves alone isn't blocked.
-         *
-         * @param usedByPersonal whether a RESTORED or RETURNED personal entry uses a category of the budget
+         * The plan with FAMILY_PENDING_CHANGES whenever he has pending changes in the budget, whether or not the plan
+         * writes there (D-1474, D-1477; this supersedes D-1359's narrower rule): he accepts first.
          */
-        public Plan withPending(boolean usedByPersonal) {
-            if (pending == 0 || !(preview.writes() || usedByPersonal)) {
+        public Plan withPending() {
+            if (pending == 0) {
                 return this;
             }
             List<Blocker> blockers = new ArrayList<>();
@@ -169,6 +167,20 @@ public class FamilyRestorePlanner {
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
                     changes, pending, categoryIds, ownDeltas);
         }
+    }
+
+    /** A family snapshot's preview while the acceptance switch is off: its restore is refused then (D-1461). */
+    public static final String ACCEPTANCE_OFF = "FAMILY_ACCEPTANCE_OFF";
+
+    /**
+     * The preview of restoring a family budget's own snapshot (HIST-5 part b): the shape of a book preview's budget,
+     * with the budget's revision the preview was made at ({@code revision}, which the restore will send back) and the
+     * snapshot's ({@code targetRevision}). {@code restorable} is false when there is any blocker.
+     */
+    public record FamilySnapshotPreview(String kind, long ledgerId, String name, long revision, long targetRevision,
+            boolean restorable, Map<String, Integer> counts, Map<String, List<Item>> items, int paymentLater,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String paymentLaterNote, int recalculated,
+            List<Blocker> blockers) {
     }
 
     private final JdbcClient jdbc;
@@ -471,6 +483,63 @@ public class FamilyRestorePlanner {
         categoryIds.addAll(categoryChanges.keySet());
         return new Plan(preview, categoryChanges, changes, pendingCount, Set.copyOf(categoryIds),
                 ownDeltas(outcomes, records, links, later, checkedOf, byKey, members, me));
+    }
+
+    /**
+     * A family snapshot's preview from the budget's plan made for every member's changes (D-1458): one
+     * FAMILY_MEMBER_NOT_ACTIVE blocker per member who is no longer ACTIVE and whom records the plan would restore or
+     * bring back name (as payer, payee or with a share), with his name and the number of those records (D-1475, no
+     * silent reallocation), and FAMILY_ACCEPTANCE_OFF while the acceptance switch is off (D-1461). Reads the members
+     * once; nothing is written.
+     *
+     * @param m the snapshot's revision
+     * @param head the budget's revision the plan was made at
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FamilySnapshotPreview ofFamilySnapshot(LedgerScope family, Plan plan, long m, long head) {
+        BudgetPreview p = plan.preview();
+        List<Blocker> blockers = new ArrayList<>(p.blockers());
+        Map<Long, Member> members = members(family);
+        Map<Long, Integer> named = new TreeMap<>();
+        plan.changes().getOrDefault(RecordType.FAMILY_RECORD, Map.of()).values().stream()
+                .filter(c -> c.outcome().equals("RESTORED") || c.outcome().equals("RETURNED"))
+                .forEach(c -> involved(c.content()).stream()
+                        .filter(id -> members.get(id) == null || members.get(id).status() != MemberStatus.ACTIVE)
+                        .forEach(id -> named.merge(id, 1, Integer::sum)));
+        named.forEach((id, n) -> {
+            Member member = members.get(id);
+            String label = member == null || member.status() == MemberStatus.FORMER ? "a former member"
+                    : member.displayName();
+            blockers.add(new Blocker(null, null, MEMBER_NOT_ACTIVE, ("%d %s of the snapshot %s %s, who is no longer "
+                    + "in the family budget; restore can't move them to the others").formatted(n,
+                            n == 1 ? "record" : "records", n == 1 ? "names" : "name", label)));
+        });
+        if (!acceptance.enabled()) {
+            blockers.add(new Blocker(null, null, ACCEPTANCE_OFF, "A family budget's snapshot can be restored only "
+                    + "while changes are accepted by every member"));
+        }
+        return new FamilySnapshotPreview("SNAPSHOT", family.ledgerId(), p.name(), head, m, blockers.isEmpty(),
+                p.counts(), p.items(), p.paymentLater(), p.paymentLaterNote(), p.recalculated(),
+                List.copyOf(blockers));
+    }
+
+    /** The members a record's content names: its payer, its payee and every member with a share that isn't 0. */
+    private static Set<Long> involved(Map<String, Object> content) {
+        Set<Long> ids = new java.util.TreeSet<>();
+        if (content == null) {
+            return ids;
+        }
+        Long payer = asLong(content.get("payer"));
+        Long payee = asLong(content.get("payee"));
+        if (payer != null) {
+            ids.add(payer);
+        }
+        if (payee != null) {
+            ids.add(payee);
+        }
+        targetShares(content).values().stream().filter(s -> s.amount().signum() != 0)
+                .forEach(s -> ids.add(s.memberId()));
+        return ids;
     }
 
     /**

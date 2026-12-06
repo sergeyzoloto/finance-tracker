@@ -38,6 +38,7 @@ public class SnapshotService {
     public static final int NAME_MAX = 80;
     public static final String KIND_MANUAL = "MANUAL";
     public static final String KIND_BEFORE_RESTORE = "BEFORE_RESTORE";
+    public static final String KIND_BEFORE_IMPORT = "BEFORE_IMPORT";
     public static final String CREATED = "SNAPSHOT_CREATED";
 
     public static final String NAME_INVALID = "SNAPSHOT_NAME_INVALID";
@@ -45,7 +46,7 @@ public class SnapshotService {
     public static final String HISTORY_INCONSISTENT = "HISTORY_INCONSISTENT";
     /** Kept for what a family budget still has no restore of: a family category's version (HIST-4 part d-2). */
     public static final String FAMILY_UNSUPPORTED = "FAMILY_SNAPSHOTS_UNSUPPORTED";
-    /** A family snapshot's preview and restore, until HIST-5b (D-1467). */
+    /** A family snapshot's restore, until HIST-5c (D-1467). */
     public static final String FAMILY_RESTORE_UNSUPPORTED = "FAMILY_RESTORE_UNSUPPORTED";
     public static final String RETRY = "SNAPSHOT_RETRY";
     public static final String TOO_MANY_BUDGETS = "SNAPSHOT_TOO_MANY_BUDGETS";
@@ -188,8 +189,9 @@ public class SnapshotService {
                         + "can be made now; try again later", HISTORY_INCONSISTENT);
             }
         }
-        long existing = jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = :l").param("l", budget.ledgerId())
-                .query(Long.class).single();
+        // Only MANUAL ones count: BEFORE_IMPORT and BEFORE_RESTORE are taken for the user (D-1473, D-1476).
+        long existing = jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = :l AND kind = :kind")
+                .param("l", budget.ledgerId()).param("kind", KIND_MANUAL).query(Long.class).single();
         if (existing >= CAP) {
             throw new ConflictException("This family budget has " + CAP + " snapshots, the most there can be",
                     LIMIT_REACHED);
@@ -223,9 +225,56 @@ public class SnapshotService {
     /** One of a family budget's snapshots with its counts at the revision; another ledger's is unknown (D-1465). */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SnapshotView getFamily(LedgerScope budget, long id) {
+        SnapshotView found = requireFamily(budget, id);
+        return new SnapshotView(found.id(), found.name(), found.kind(), found.revision(), found.createdAt(),
+                found.createdBy(), state.counts(budget, found.revision(), LedgerState.FAMILY), null);
+    }
+
+    /** One of a family budget's snapshots without its counts; another ledger's, or none, is unknown (D-1465). */
+    @Transactional(readOnly = true)
+    public SnapshotView requireFamily(LedgerScope budget, long id) {
         familyOnly(budget);
-        SnapshotView found = find(budget, id, null, null);
-        return find(budget, id, state.counts(budget, found.revision(), LedgerState.FAMILY), null);
+        return find(budget, id, null, null);
+    }
+
+    /** A family budget's revision now, read in the caller's transaction (an import's, under its locks). */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public long familyRevision(LedgerScope budget) {
+        familyOnly(budget);
+        return jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", budget.ledgerId())
+                .query(Long.class).single();
+    }
+
+    /**
+     * The BEFORE_IMPORT snapshot of a family budget an import commit wrote to (D-1473, D-1484), in the import's
+     * transaction, which holds the budget's row (D-1234): only when the budget's revision moved past {@code before}
+     * (the revision read under the locks before any write: every family record, share or category write takes a
+     * revision), and then at {@code before}, so it holds the budget as it was before the import's writes. Made by the
+     * importer's member row, named after the file as a BEFORE_RESTORE one is after its snapshot, cut to 80. One
+     * SNAPSHOT_CREATED event on the budget (kind BEFORE_IMPORT in its details), so every member sees it in Activity; no
+     * notification (the import sends its own). Outside the cap.
+     *
+     * @return its id, or null when the import wrote nothing to the budget
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Long createBeforeImport(LedgerScope budget, String fileName, long before) {
+        if (familyRevision(budget) <= before) {
+            return null;
+        }
+        String full = "Before importing '" + fileName + "'";
+        String name = full.length() > NAME_MAX ? full.substring(0, NAME_MAX) : full;
+        long id = jdbc.sql("""
+                INSERT INTO snapshot (ledger_id, revision, name, kind, created_by)
+                VALUES (:l, :revision, :name, :kind, :member) RETURNING id""")
+                .param("l", budget.ledgerId()).param("revision", before).param("name", name)
+                .param("kind", KIND_BEFORE_IMPORT).param("member", budget.memberId()).query(Long.class).single();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("snapshotId", id);
+        details.put("name", name);
+        details.put("revision", before);
+        details.put("kind", KIND_BEFORE_IMPORT);
+        activity.log(budget.userId(), budget.ledgerId(), CREATED, "SNAPSHOT", id, details);
+        return id;
     }
 
     private static void familyOnly(LedgerScope scope) {

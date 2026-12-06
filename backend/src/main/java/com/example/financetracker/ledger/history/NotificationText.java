@@ -22,13 +22,38 @@ public final class NotificationText {
      * notification's restore brought back (HIST-5 part c), null for a book restore's and for every other kind.
      */
     public static String of(String kind, String author, Integer count, String snapshot) {
+        return of(kind, author, count, snapshot, null);
+    }
+
+    /**
+     * As {@link #of(String, String, Integer, String)}; {@code paidLater} is how many of the recipient's own payments a
+     * restore (a family snapshot's, a book's or a version's) put on his "Payments without a specified account" (D-1496,
+     * D-1500): above 0, the text asks him to place them. Ignored for every other kind.
+     */
+    public static String of(String kind, String author, Integer count, String snapshot, Integer paidLater) {
         String who = author == null ? "Someone" : author;
         if ("FAMILY_RESTORED".equals(kind) && snapshot != null) {
             int n = count == null ? 0 : count;
-            return "%s restored the family budget's snapshot '%s': %d %s changed".formatted(who, snapshot, n,
+            String text = "%s restored the family budget's snapshot '%s': %d %s changed".formatted(who, snapshot, n,
                     n == 1 ? "record" : "records");
+            String later = paidLaterText(paidLater);
+            return later == null ? text : text + ". " + later;
         }
-        return text(kind, who, count);
+        String text = text(kind, who, count);
+        String later = "FAMILY_RESTORED".equals(kind) ? paidLaterText(paidLater) : null;
+        return later == null ? text : text + ". " + later;
+    }
+
+    /**
+     * The request to place the member's own payments a restore moved to "paid later" (D-1496), for
+     * his notification and his pending summary; null for none.
+     */
+    public static String paidLaterText(Integer paidLater) {
+        if (paidLater == null || paidLater <= 0) {
+            return null;
+        }
+        return "%d of your payments moved to 'Payments without a specified account': place %s after you accept"
+                .formatted(paidLater, paidLater == 1 ? "it" : "them");
     }
 
     private static String text(String kind, String who, Integer count) {

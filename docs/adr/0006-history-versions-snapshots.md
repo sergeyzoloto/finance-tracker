@@ -2469,3 +2469,46 @@ returned record's on his "paid later" (D-1312).
   statement per record); with acceptance off D-1311 still blocks.
 - D-1494 (manager) The notification's and the Activity line's "n records" count only family records written; a family
   category the restore wrote is in the run's and the event's `counts`, not in n.
+
+### 16.8 Part d as built (2026-12-06)
+
+- D-1495 (Claude's) The family snapshot's preview reveals nothing about another member's own-account side: its answer
+  has no `paymentLater` and no `paymentLaterNote`. The plan still computes which payments go to "paid later" for the
+  write (D-1493 still applies at Accept). A test compares the preview of a record the partner paid from an account in
+  its currency with one he paid in another currency, ids and revisions normalised: the same JSON.
+- D-1496 (Claude's) The partner's pending summary (`GET /api/family-ledgers/{ledgerId}/pending`, `paidLater` and
+  `paidLaterText`) and his FAMILY_RESTORED notification of a family snapshot's restore say how many of his own payments
+  moved to "Payments without a specified account" and ask him to place them: "2 of your payments moved to 'Payments
+  without a specified account': place them after you accept" ("place it" for one). Only when there are some, each
+  member his own count only; the restorer never gets one. The Accept is unchanged; `notification_kind_check` and
+  `rollback.sh` are unchanged (no new kind, no migration).
+- D-1497 (Claude's; the owner may change it) The book restore's preview counted, in its budget's `paymentLater`, another
+  member's paying side in another currency than the record (D-1493): that tells the restorer the currency of his
+  account, so it no longer does. D-1358's and D-1360's count of a payment with no entry now (whoever the payer) stays:
+  it follows from the record and from whether its payment has an entry, never from the other member's account.
+- D-1498 (Claude's, revised after the review of part d) Where D-1496's count lives: the plan lists per member the
+  records whose payment goes to "paid later" (`FamilyRestorePlanner.Plan.paidLater`: the paying member's payment with
+  no entry, D-1312, and another member's side in another currency, D-1493), and the restore stores the other members'
+  record ids in its family run, `restore_run.counts.paidLater` (`{memberId: [recordId, ...]}`, only non-empty), where
+  the notification already finds the snapshot's name. It can't be derived at read time: after the write and the Accept
+  the data no longer shows what the restore moved. Each notification shows its own run's count for its recipient. The
+  pending summary takes, over the restore runs above his accepted revision, each record once, decided by the latest
+  run that wrote it, and counts it when that run names it for him; so two restores, or a restore and its undo, before
+  his Accept count a payment once, and the count is what his Accept puts on his "Payments without a specified
+  account" (tested). It is gone once he accepts. A change by someone else that isn't a restore, between the restore and
+  his Accept, doesn't update it. `counts` has no other reader and no CHECK beyond being an object: no migration.
+- The notification's text stays as written after his Accept (the paid-later sentence included): it is history, as
+  every notification is.
+- D-1500 (manager) The count is stored on the family run of a book restore too (and of a family record's version
+  restore, Claude's: the same plan, the same write), and the readers take any family run kind, so the partner's summary
+  and notification tell him after those restores as well (D-1497 removed it from the restorer's view); a book or
+  version restore's FAMILY_RESTORED text gets the same sentence.
+- D-1501 (manager) The family snapshot's preview gives the restorer back her own count: `ownPaymentLater` and
+  `ownPaymentLaterNote` ("the payment goes to 'paid later'; choose the account again"), only above 0. They count only
+  her own payments with no entry (D-1312), never another member's side, so D-1495's identical-JSON test still holds.
+- D-1499 (Claude's, open for the owner) As built, the restorer's own paying side in another currency than the record
+  blocks a restore that moves the record's amount: the preview answers `FAMILY_INVALID_TARGET` ("your side is in USD
+  and the expense in EUR: name the amount that went from the account"), since the snapshot's content holds no amount
+  of her account; the write refuses it with 422 and nothing moves. A restore that moves no amount (date, comment)
+  restores her record with her side kept in its currency. Part d tests both and changes neither; sending her side to
+  her "paid later" as D-1493 does for another member's would be the owner's call.

@@ -120,7 +120,9 @@ public class Notifications {
      * with an account, never the restorer (RECIPIENTS leaves out {@code :actor}, here the restorer). With acceptance on,
      * their Accept marks it read ({@link #accepted}). A family snapshot's restore (HIST-5 part c, D-1490) writes the
      * same kind; its text names the snapshot, found by reference when it is read (the budget's SNAPSHOT run at the
-     * notification's revision), never stored.
+     * notification's revision), never stored; so is the count of the recipient's own payments it put on his "paid
+     * later" (D-1496, D-1498, D-1500: the family run's {@code counts.paidLater} at that revision, whatever its kind,
+     * each recipient reading his own). The text stays as it was written after his Accept: it is history.
      */
     public void familyRestored(long ledgerId, long restorer, long revision, int written) {
         if (!familyOn) {
@@ -187,7 +189,7 @@ public class Notifications {
                 SELECT n.id, n.kind, n.created_at, n.read_at IS NOT NULL AS read, n.ledger_id, n.author_member_id,
                        CASE WHEN a.id IS NULL OR a.status = 'FORMER' THEN 'Former member' ELSE a.display_name END
                            AS author_name,
-                       n.from_revision, n.to_revision, n.changes_count, s.name AS snapshot_name
+                       n.from_revision, n.to_revision, n.changes_count, s.name AS snapshot_name, pl.paid_later
                 FROM notification n JOIN ledger_member m ON m.id = n.recipient_member_id
                      LEFT JOIN ledger_member a ON a.id = n.author_member_id
                      LEFT JOIN LATERAL (
@@ -196,6 +198,14 @@ public class Notifications {
                          WHERE n.kind = 'FAMILY_RESTORED' AND rr.ledger_id = n.ledger_id AND rr.kind = 'SNAPSHOT'
                            AND rr.revision = n.to_revision
                          ORDER BY rr.id LIMIT 1) s ON TRUE
+                     LEFT JOIN LATERAL (
+                         SELECT jsonb_array_length(rr.counts -> 'paidLater' -> CAST(n.recipient_member_id AS text))
+                                    AS paid_later
+                         FROM restore_run rr
+                         WHERE n.kind = 'FAMILY_RESTORED' AND rr.ledger_id = n.ledger_id
+                           AND rr.revision = n.to_revision
+                           AND jsonb_typeof(rr.counts -> 'paidLater' -> CAST(n.recipient_member_id AS text)) = 'array'
+                         ORDER BY rr.id LIMIT 1) pl ON TRUE
                 WHERE m.user_sub = :userId AND m.status = 'ACTIVE'
                 ORDER BY n.created_at DESC, n.id DESC LIMIT :size OFFSET :offset""")
                 .param("userId", userId).param("size", size).param("offset", (long) page * size)
@@ -209,7 +219,8 @@ public class Notifications {
                             row.getBoolean("read"), row.getLong("ledger_id"),
                             authorId == null ? null : new Author(authorId, name),
                             row.getObject("from_revision", Long.class), row.getObject("to_revision", Long.class),
-                            count, NotificationText.of(kind, name, count, row.getString("snapshot_name")));
+                            count, NotificationText.of(kind, name, count, row.getString("snapshot_name"),
+                                    row.getObject("paid_later", Integer.class)));
                 }).list();
         return new NotificationPage(content, page, size, total, (int) ((total + size - 1) / size));
     }

@@ -1,10 +1,13 @@
 package com.example.financetracker.ledger.api;
 
+import static com.example.financetracker.ledger.importer.ImportFixtures.edited;
+import static com.example.financetracker.ledger.importer.ImportFixtures.withoutRows;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.example.financetracker.ledger.family.FamilyAcceptanceSwitch;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -163,6 +166,91 @@ class FamilyRestoreImportAcceptingApiTests extends FamilyRestoreImportApiTests {
         assertThat(total(again, "conflicts")).isZero();
         assertThat(date(r)).isEqualTo(EDITED_DATE);
         assertThat(ownersRecord(ROW)).isEqualTo(r);
+        everyLedgerIsWholeAfterTheImports();
+    }
+
+    /** The owner's family expense of 10 January 2024 (20.01 EUR), the month's first import. */
+    static final String JANUARY_ROW = "2";
+
+    private long beforeImportSnapshots() {
+        return jdbc.sql("SELECT count(*) FROM snapshot WHERE ledger_id = ? AND kind = 'BEFORE_IMPORT'")
+                .param(family).query(Long.class).single();
+    }
+
+    /** The partner's import of his own file (D-175), without the two rows it refuses, committed. */
+    private JsonNode partnersImport() throws IOException {
+        catchUp(partner);
+        JsonNode report = ok(memberImport(withoutRows(his(), Set.of("111", "112")), null, "false"));
+        assertThat(report.get("errors")).as("errors").isEmpty();
+        assertThat(report.get("outcome").asText()).isEqualTo("COMMITTED");
+        return report;
+    }
+
+    private static void changesNothing(JsonNode report) {
+        assertThat(total(report, "created")).isZero();
+        assertThat(total(report, "updated")).isZero();
+        assertThat(total(report, "conflicts")).isZero();
+        assertThat(sync(report, "replanned")).isEmpty();
+        assertThat(sync(report, "restamped")).isEmpty();
+        assertThat(report.get("reconciliation").get("passed").asBoolean()).isTrue();
+    }
+
+    /**
+     * HIST-5d, item 3b (D-1459, D-1219): after the partner restores a family snapshot over the owner's January import
+     * (the monthly import moved row 2 by a day), both members import their files: the restored row is untouched since
+     * its import, so the owner's file only restamps it, the partner's import changes nothing; the same files again
+     * change nothing and take no new BEFORE_IMPORT snapshot.
+     */
+    @Test
+    void afterAFamilySnapshotsRestoreBothMembersImportsAreRightAndIdempotent() throws IOException {
+        importedAndClaimed();
+        partnersImport();
+        long r = ownersRecord(JANUARY_ROW);
+        Map<String, Object> first = columns(r);
+        assertThat(date(r)).isEqualTo("2024-01-10");
+        Map<String, List<String>> booksFirst = books(r);
+        String budget = "/api/family-ledgers/" + family;
+        catchUp(partner);
+        long snapshot = body(post(partner, budget + "/snapshots", "{\"name\": \"Start of January\"}"),
+                HttpStatus.CREATED).get("id").asLong();
+        byte[] edited = edited(ownersFile(), JANUARY_ROW, 1, "11.01.2024");
+        assertThat(total(ownersImport(edited, false), "updated")).isEqualTo(1);
+        assertThat(date(r)).isEqualTo("2024-01-11");
+
+        catchUp(partner);
+        JsonNode preview = ok(post(partner, budget + "/snapshots/" + snapshot + "/restore-preview", "{}"));
+        assertThat(preview.get("blockers")).isEmpty();
+        ok(post(partner, budget + "/snapshots/" + snapshot + "/restore",
+                "{\"atRevision\": " + preview.get("revision").asLong() + "}"));
+        assertThat(date(r)).isEqualTo("2024-01-10");
+        Map<String, Object> restored = columns(r);
+        assertThat(restored.get("external_ref")).isEqualTo(first.get("external_ref"));
+        assertThat(restored.get("imported_version")).isEqualTo(restored.get("version"));
+        assertThat(books(r)).isEqualTo(booksFirst);
+
+        // The partner's import first, then the owner's of his first file: only the restamp of the restored row.
+        changesNothing(partnersImport());
+        JsonNode owners = ownersImport(ownersFile(), false);
+        assertThat(sync(owners, "restamped")).containsExactly(JANUARY_ROW);
+        assertThat(sync(owners, "replanned")).isEmpty();
+        assertThat(total(owners, "updated")).isZero();
+        assertThat(total(owners, "created")).isZero();
+        assertThat(total(owners, "conflicts")).isZero();
+        assertThat(columns(r).get("content_hash")).isEqualTo(first.get("content_hash"));
+        assertThat(date(r)).isEqualTo("2024-01-10");
+        assertThat(ownersRecord(JANUARY_ROW)).isEqualTo(r);
+        assertThat(books(r)).isEqualTo(booksFirst);
+
+        // The same files again: nothing changes, no revision and no BEFORE_IMPORT snapshot.
+        long snapshots = beforeImportSnapshots();
+        long revision = revision(family);
+        Map<String, Object> now = columns(r);
+        changesNothing(partnersImport());
+        changesNothing(ownersImport(ownersFile(), false));
+        assertThat(beforeImportSnapshots()).isEqualTo(snapshots);
+        assertThat(revision(family)).isEqualTo(revision);
+        assertThat(columns(r)).isEqualTo(now);
+        assertThat(books(r)).isEqualTo(booksFirst);
         everyLedgerIsWholeAfterTheImports();
     }
 

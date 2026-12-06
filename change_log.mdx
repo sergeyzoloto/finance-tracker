@@ -3,6 +3,26 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-06 · HIST-5d: HIST-5c follow-ups, preview privacy and the partner's "paid later" summary (D-1495 to D-1501)
+
+Committed as `feat(history): restore previews reveal no other member's account, the partner's "paid later" summary, HIST-5c follow-ups (HIST-5d, D-1495–D-1501)`, the commit that adds this entry.
+
+**Changes**
+- D-1495 (Claude's): the family snapshot preview no longer has `paymentLater` or `paymentLaterNote`; the count stays internal for the write (D-1493 at Accept). D-1501 (manager): the restorer gets back only her own count, `ownPaymentLater` and `ownPaymentLaterNote`. D-1497 (Claude's): the book restore preview no longer counts another member's side in another currency.
+- D-1496 (Claude's): `GET /api/family-ledgers/{ledgerId}/pending` has `paidLater` and `paidLaterText`, and the `FAMILY_RESTORED` text gets a second sentence, e.g. "2 of your payments moved to 'Payments without a specified account': place them after you accept"; only above 0, only for that member, never the restorer. D-1498 (Claude's): stored as record ids per other member in `restore_run.counts` (key `paidLater`); the summary counts each record once, decided by the latest unaccepted run. D-1500 (manager): book and version restores store it too. No migration, no new notification kind.
+- Tests: the restorer pays from a foreign-currency account (D-1499 below); the partner imports after a family restore of a January import (both members' files, the re-import changes nothing and takes no BEFORE_IMPORT snapshot); identical preview JSON whatever currency the partner pays in; two restores, a restore and its undo, a third member, book and version restores.
+- ADR 0006 16.8; `docs/claude/backend-map.md` and `test-catalog.md` updated for HIST-5a to 5d.
+
+**Verified**
+- Quick tier `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: round 1 exit 0, `Tests run: 1165, Failures: 0, Errors: 0, Skipped: 0`, 563 s; round 2 exit 0, `Tests run: 1169, Failures: 0, Errors: 0, Skipped: 0`, 624 s; final exit 0, `Tests run: 1170, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 563 s.
+- Strict review: round 1 REJECTED (a payment counted twice over repeated restores), round 2 APPROVED with four minors, all fixed (developer's targeted run exit 0, `Tests run: 69, Failures: 0, Errors: 0, Skipped: 0`).
+- `cd e2e && npm run e2e:local` (acceptance off): exit 0, 44 passed, 8 skipped, 0 failed (setup 2 passed), 739 s. With `FAMILY_ACCEPTANCE_ENABLED=true`: the acceptance spec passed at both widths; the other 12 failures are the expected effect of the author rule (e2e README). `npm run test:guards`: exit 0, 39 pass, 0 fail.
+
+**Open**
+- D-1499 (owner): a restore that changes the amount is refused (`FAMILY_INVALID_TARGET`) when the restorer paid from her own account in another currency; a date or comment change works. Option: send her side to her own "paid later".
+- A restore followed by its undo before the partner accepts still sends his foreign-currency side to "paid later" (`FamilyPostingService.side`), not back to his account.
+- The count is fixed at restore time; an ordinary edit before his Accept doesn't update it. UI for the restore. Not pushed.
+
 ## 2026-12-06 · HIST-5c: family snapshot restore write with acceptance delivery (D-1486 to D-1494)
 
 Committed as `feat(history): family snapshot restore write with acceptance delivery (HIST-5c, D-1486–D-1494)`, the commit that adds this entry.

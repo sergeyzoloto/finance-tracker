@@ -255,8 +255,8 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
 
     /**
      * D-1493 through a book restore: Dad paid a EUR record from his dollar account, Mum (an owner) changed its amount
-     * after her snapshot. Her restore isn't blocked (D-1487), and at Dad's Accept his payment goes to "paid later",
-     * never a EUR line on his dollar account.
+     * after her snapshot. Her restore isn't blocked (D-1487), her preview doesn't count his side (D-1497), and at
+     * Dad's Accept his payment goes to "paid later", never a EUR line on his dollar account.
      */
     @Test
     void aPartnersSideInAnotherCurrencyGoesToPaidLaterThroughABookRestore() throws IOException {
@@ -276,8 +276,17 @@ class FamilyRestoreApplyAcceptingApiTests extends FamilyRestoreApplyApiTests {
         assertThat(dadsPayment(id)).anyMatch(line -> line.startsWith("USD_CASH USD"));
 
         Done done = restore(alice, snapshot);
-        assertThat(budget(done.preview(), family).get("paymentLater").asInt()).isEqualTo(1);
+        // D-1495, D-1497: Mum's preview doesn't count Dad's side, which only the currency of his account sends there.
+        assertThat(budget(done.preview(), family).get("paymentLater").asInt()).isZero();
+        // D-1500: Dad's own summary tells him, after a book restore too.
+        assertThat(ok(get(bob, uri + "/pending")).get("paidLater").asInt()).isEqualTo(1);
+        assertThat(ok(get(alice, uri + "/pending")).has("paidLater")).isFalse();
+        JsonNode note = ok(get(bob, "/api/notifications")).get("content").get(0);
+        assertThat(note.get("kind").asText()).isEqualTo("FAMILY_RESTORED");
+        assertThat(note.get("text").asText()).endsWith(". 1 of your payments moved to 'Payments without a specified "
+                + "account': place it after you accept");
         catchUp(bob);
+        assertThat(ok(get(bob, uri + "/pending")).has("paidLater")).isFalse();
 
         assertThat(dadsPayment(id)).noneMatch(line -> line.startsWith("USD_CASH"))
                 .anyMatch(line -> line.startsWith("UNSPECIFIED_PAYMENTS EUR"));

@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import com.example.financetracker.ledger.RuleViolationException.Violation;
 import com.example.financetracker.ledger.access.LedgerScope;
@@ -130,9 +131,14 @@ public class FamilyRestorePlanner {
      *
      * @param categories the family categories after the plan that the personal part checks its entries against: the
      *        content of each RESTORED or RETURNED one, and null for each one the plan removes
+     * @param paidLater by member id, the records the plan writes whose payment of that member goes to his "Payments
+     *        without a specified account" (D-1312, D-1493), the restorer included; internal only: the restorer's answer
+     *        holds only his own count (D-1495, D-1501), and the restore stores the other members' record ids for
+     *        their pending summary and notification (D-1496, D-1498, D-1500)
      */
     public record Plan(BudgetPreview preview, Map<Long, Map<String, Object>> categories,
-            Map<RecordType, Map<Long, Change>> changes, int pending, Map<Long, Map<String, BigDecimal>> ownDeltas) {
+            Map<RecordType, Map<Long, Change>> changes, int pending, Map<Long, Map<String, BigDecimal>> ownDeltas,
+            Map<Long, Set<Long>> paidLater) {
 
         /**
          * The plan with one more blocker (a version restore's FAMILY_CHANGED_BY_OTHER, D-1330, D-1386), first in the
@@ -145,7 +151,7 @@ public class FamilyRestorePlanner {
             BudgetPreview p = preview;
             return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
-                    changes, pending, ownDeltas);
+                    changes, pending, ownDeltas, paidLater);
         }
 
         /**
@@ -164,7 +170,7 @@ public class FamilyRestorePlanner {
             BudgetPreview p = preview;
             return new Plan(new BudgetPreview(p.ledgerId(), p.name(), p.counts(), p.items(), p.paymentLater(),
                     p.paymentLaterNote(), p.recalculated(), p.keptOtherMember(), List.copyOf(blockers)), categories,
-                    changes, pending, ownDeltas);
+                    changes, pending, ownDeltas, paidLater);
         }
     }
 
@@ -174,11 +180,15 @@ public class FamilyRestorePlanner {
     /**
      * The preview of restoring a family budget's own snapshot (HIST-5 part b): the shape of a book preview's budget,
      * with the budget's revision the preview was made at ({@code revision}, which the restore will send back) and the
-     * snapshot's ({@code targetRevision}). {@code restorable} is false when there is any blocker.
+     * snapshot's ({@code targetRevision}). {@code restorable} is false when there is any blocker. It has no
+     * {@code paymentLater} nor its note (D-1495): which payments go to "paid later" depends on other members' own
+     * accounts, which the restorer never learns; each member is told of his own (D-1496). {@code ownPaymentLater}
+     * (with its note) counts the restorer's own payments that go there, only when there are some (D-1501).
      */
     public record FamilySnapshotPreview(String kind, long ledgerId, String name, long revision, long targetRevision,
-            boolean restorable, Map<String, Integer> counts, Map<String, List<Item>> items, int paymentLater,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String paymentLaterNote, int recalculated,
+            boolean restorable, Map<String, Integer> counts, Map<String, List<Item>> items,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer ownPaymentLater,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String ownPaymentLaterNote, int recalculated,
             List<Blocker> blockers) {
     }
 
@@ -231,7 +241,7 @@ public class FamilyRestorePlanner {
         WRITTEN.forEach(outcome -> items.put(outcome, new ArrayList<>()));
         if (inconsistent) {
             return new Plan(new BudgetPreview(family.ledgerId(), name, counts, items, 0, null, 0, List.of(),
-                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Map.of());
+                    List.copyOf(blockers)), Map.of(), Map.of(), pendingCount, Map.of(), Map.of());
         }
         long me = family.memberId();
 
@@ -345,7 +355,8 @@ public class FamilyRestorePlanner {
         Map<Long, Boolean> recalculated = new HashMap<>();
         Map<Long, Boolean> later = new HashMap<>();
         Map<Long, Checked> checkedOf = new HashMap<>();
-        Set<Long> foreignLater = new HashSet<>();
+        Map<Long, Set<Long>> foreignLater = new HashMap<>();
+        Map<Long, Set<Long>> paidLater = new TreeMap<>();
         int paymentLater = 0;
         for (Map.Entry<Key, String> change : outcomes.entrySet()) {
             Key key = change.getKey();
@@ -384,10 +395,10 @@ public class FamilyRestorePlanner {
                 if (acceptanceOn && original) {
                     // D-1493: a side on an account in another currency than the target's, whose amount the restore
                     // moves, isn't rewritten into the record's currency: it goes to "paid later" at its member's
-                    // Accept, for him to place (FamilyPostingService.side), and the preview counts it there.
+                    // Accept, for him to place (FamilyPostingService.side); counted for him alone (D-1495, D-1496).
                     if (target != null && link.sideCurrency() != null
                             && !link.sideCurrency().equals(target.currency()) && movesAmount(target, live.row())) {
-                        foreignLater.add(id);
+                        foreignLater.computeIfAbsent(id, k -> new HashSet<>()).add(link.memberId());
                     }
                     continue;
                 }
@@ -419,6 +430,7 @@ public class FamilyRestorePlanner {
             later.put(id, goesLater);
             if (goesLater) {
                 paymentLater++;
+                paidLater.computeIfAbsent(payingMember, k -> new TreeSet<>()).add(id);
             }
             Map<Long, ShareRow> targetShares = targetShares(byKey.get(key).targetContent());
             Long categoryId = target.categoryId();
@@ -437,7 +449,14 @@ public class FamilyRestorePlanner {
             }
         }
 
-        paymentLater += (int) foreignLater.stream().filter(id -> !Boolean.TRUE.equals(later.get(id))).count();
+        // D-1493's sides: each on its own member's "paid later" at his Accept. They are about another member's own
+        // account (its currency), so the preview the restorer sees never counts them (D-1495, D-1497); only the
+        // per-member counts, which the snapshot restore stores for each member alone (D-1496), do.
+        foreignLater.forEach((id, owners) -> {
+            if (!Boolean.TRUE.equals(later.get(id))) {
+                owners.forEach(owner -> paidLater.computeIfAbsent(owner, k -> new TreeSet<>()).add(id));
+            }
+        });
 
         // Unique keys after the plan (D-1225, D-1355): a RESTORED or RETURNED one that another holds is refused.
         Map<String, List<Key>> byUniqueKey = new TreeMap<>();
@@ -496,7 +515,7 @@ public class FamilyRestorePlanner {
                 paymentLater > 0 ? PAYMENT_LATER_NOTE : null, recalculatedCount, List.copyOf(kept),
                 List.copyOf(blockers));
         return new Plan(preview, categoryChanges, changes, pendingCount,
-                ownDeltas(outcomes, records, links, later, checkedOf, byKey, members, me));
+                ownDeltas(outcomes, records, links, later, checkedOf, byKey, members, me), Map.copyOf(paidLater));
     }
 
     /**
@@ -532,12 +551,13 @@ public class FamilyRestorePlanner {
                     + "in the family budget; restore can't move them to the others").formatted(n,
                             n == 1 ? "record" : "records", n == 1 ? "names" : "name", label)));
         });
+        int own = plan.paidLater().getOrDefault(family.memberId(), Set.of()).size();
         if (!acceptance.enabled()) {
             blockers.add(new Blocker(null, null, ACCEPTANCE_OFF, "A family budget's snapshot can be restored only "
                     + "while changes are accepted by every member"));
         }
         return new FamilySnapshotPreview("SNAPSHOT", family.ledgerId(), p.name(), head, m, blockers.isEmpty(),
-                p.counts(), p.items(), p.paymentLater(), p.paymentLaterNote(), p.recalculated(),
+                p.counts(), p.items(), own == 0 ? null : own, own == 0 ? null : PAYMENT_LATER_NOTE, p.recalculated(),
                 List.copyOf(blockers));
     }
 

@@ -83,6 +83,36 @@ public class FamilyAcceptance {
     }
 
     /**
+     * How many of the member's own payments will go to his "Payments without a specified account" at his Accept
+     * because of restores he hasn't accepted yet (D-1496, D-1498, D-1500): over the budget's restore runs above his
+     * accepted revision, each record decided by the latest of them that wrote it, counted when that run's
+     * {@code counts.paidLater} names it for him. So a record restored twice, or restored and then undone, counts once,
+     * or not at all when the latest run doesn't send it there. One statement; 0 with acceptance off, for a member
+     * without a counter, and once he accepted past those restores.
+     */
+    @Transactional(readOnly = true)
+    public int paidLaterForMe(LedgerScope family) {
+        if (!acceptance.enabled()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                WITH runs AS (
+                    SELECT rr.id, rr.revision, rr.counts FROM restore_run rr
+                    JOIN ledger_member m ON m.id = :memberId AND m.ledger_id = rr.ledger_id
+                    WHERE rr.ledger_id = :ledgerId AND m.accepted_revision IS NOT NULL
+                      AND rr.revision > m.accepted_revision),
+                latest AS (
+                    SELECT DISTINCT ON (i.record_id) i.record_id, r.counts FROM restore_item i
+                    JOIN runs r ON r.id = i.run_id
+                    WHERE i.record_type = 'FAMILY_RECORD'
+                    ORDER BY i.record_id, r.revision DESC, r.id DESC)
+                SELECT CAST(count(*) AS integer) FROM latest
+                WHERE coalesce(counts -> 'paidLater' -> CAST(:memberId AS text), '[]'::jsonb) @> to_jsonb(record_id)""")
+                .param("memberId", family.memberId()).param("ledgerId", family.ledgerId())
+                .query(Integer.class).single();
+    }
+
+    /**
      * Which of these records are pending for the member the scope stands for (D-1159), by one statement over them all;
      * with acceptance off none, and no statement runs.
      */

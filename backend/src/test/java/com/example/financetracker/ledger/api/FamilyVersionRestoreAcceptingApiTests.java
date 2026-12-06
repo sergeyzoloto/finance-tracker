@@ -41,6 +41,35 @@ class FamilyVersionRestoreAcceptingApiTests extends FamilyVersionRestoreApiTests
         }
     }
 
+    /**
+     * D-1500: a family record's version restore that sends another member's payment to his "paid later" tells him,
+     * in his pending summary and his notification, and nobody else; his Accept puts it there.
+     */
+    @Test
+    void thePartnersSummaryAndNotificationCountHisPaymentAfterAVersionRestore() throws IOException {
+        long id = record(alice, "2026-09-10", groceries, "30", kid, "").get("id").asLong();
+        remove(alice, id);
+        String carol = newUser();
+        ok(get(carol, "/api/accounts"));
+        rawSql("UPDATE ledger_member SET user_sub = ?, claimed_seat = TRUE, join_date = DATE '2026-09-01', "
+                + "accepted_revision = (SELECT revision FROM ledger WHERE id = ?) WHERE id = ?", carol, family, kid);
+
+        restore(alice, id, 1);
+
+        String sentence = "1 of your payments moved to 'Payments without a specified account': place it after you "
+                + "accept";
+        JsonNode carols = ok(get(carol, uri + "/pending"));
+        assertThat(carols.get("paidLater").asInt()).isEqualTo(1);
+        assertThat(carols.get("paidLaterText").asText()).isEqualTo(sentence);
+        assertThat(ok(get(carol, "/api/notifications")).get("content").get(0).get("text").asText())
+                .isEqualTo("Mum restored their records in the family budget. " + sentence);
+        assertThat(ok(get(alice, uri + "/pending")).has("paidLater")).isFalse();
+        assertThat(ok(get(bob, uri + "/pending")).has("paidLater")).isFalse();
+        catchUp(carol);
+        assertThat(ok(get(carol, uri + "/pending")).has("paidLater")).isFalse();
+        assertThat(ok(get(carol, uri + "/records/" + id)).get("yourPayment").get("later").asBoolean()).isTrue();
+    }
+
     /** The restorer is caught up at once; Dad's books wait for his Accept, which reads the notification. */
     @Test
     void theOtherMemberAcceptsTheRestore() throws IOException {

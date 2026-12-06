@@ -16,6 +16,7 @@ import com.example.financetracker.ledger.family.FamilyAcceptanceSwitch;
 import com.example.financetracker.ledger.history.Canonical;
 import com.example.financetracker.ledger.history.RecordType;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -199,6 +200,10 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         assertThat(notes.getFirst().get("changesCount").asInt()).isEqualTo(3);
         assertThat(notes.getFirst().get("read").asBoolean()).isFalse();
         assertThat(restoredNotes(alice)).isEmpty();
+        // D-1496: nothing of Dad's moved to "paid later", so neither his summary nor his notification asks him.
+        JsonNode dadsSummary = ok(get(bob, uri + "/pending"));
+        assertThat(dadsSummary.has("paidLater")).isFalse();
+        assertThat(dadsSummary.has("paidLaterText")).isFalse();
 
         assertThat(ok(post(bob, uri + "/accept", "{}")).get("accepted").asInt()).isEqualTo(3);
 
@@ -247,11 +252,25 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         assertThat(blockers(preview)).isEmpty();
         assertThat(preview.get("restorable").asBoolean()).isTrue();
         assertThat(counts(preview)).isEqualTo(expected("RESTORED", 1, "RETURNED", 1));
-        assertThat(preview.get("paymentLater").asInt()).isEqualTo(1);
+        // D-1495: nothing about Dad's side in what Mum sees.
+        assertThat(preview.has("paymentLater")).isFalse();
+        assertThat(preview.has("paymentLaterNote")).isFalse();
 
         ok(restoreAt(alice, snapshot, preview.get("revision").asLong()));
         assertThat(pending(bob)).isEqualTo(2);
+        // D-1496: Dad's own summary and notification ask him to place the returned record's payment; Mum's don't.
+        JsonNode dadsSummary = ok(get(bob, uri + "/pending"));
+        assertThat(dadsSummary.get("paidLater").asInt()).isEqualTo(1);
+        assertThat(dadsSummary.get("paidLaterText").asText()).isEqualTo(ONE_PAID_LATER);
+        assertThat(restoredNotes(bob).getFirst().get("text").asText()).isEqualTo("Mum restored the family budget's "
+                + "snapshot 'Paid by Dad': 2 records changed. " + ONE_PAID_LATER);
+        JsonNode mumsSummary = ok(get(alice, uri + "/pending"));
+        assertThat(mumsSummary.has("paidLater")).isFalse();
+        assertThat(mumsSummary.has("paidLaterText")).isFalse();
+        assertThat(restoredNotes(alice)).isEmpty();
         accept(bob);
+        // Accepted: the summary no longer asks (the payment is on his "paid later" for him to place, as before).
+        assertThat(ok(get(bob, uri + "/pending")).has("paidLater")).isFalse();
 
         Map<Long, String> now = records();
         atSnapshot.forEach((id, content) -> assertThat(now.get(id)).as("record %d", id).isEqualTo(content));
@@ -365,8 +384,10 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
 
         JsonNode preview = preview(alice, snapshot);
         assertThat(blockers(preview)).isEmpty();
-        assertThat(preview.get("paymentLater").asInt()).isEqualTo(1);
+        assertThat(preview.has("paymentLater")).isFalse();
         ok(restoreAt(alice, snapshot, preview.get("revision").asLong()));
+        assertThat(ok(get(bob, uri + "/pending")).get("paidLater").asInt()).isEqualTo(1);
+        assertThat(restoredNotes(bob).getFirst().get("text").asText()).endsWith(". " + ONE_PAID_LATER);
         accept(bob);
 
         assertThat(dadsPayment(id)).noneMatch(line -> line.startsWith("USD_CASH"))
@@ -377,6 +398,275 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         atSnapshot.forEach((record, content) -> assertThat(now.get(record)).as("record %d", record)
                 .isEqualTo(content));
         everyLedgerIsWhole();
+    }
+
+    private static final String ONE_PAID_LATER = "1 of your payments moved to 'Payments without a specified "
+            + "account': place it after you accept";
+
+    /** A preview with what necessarily differs between two runs (ids, revisions, names) replaced by placeholders. */
+    private static JsonNode normalised(JsonNode preview) {
+        ObjectNode copy = preview.deepCopy();
+        copy.put("revision", 0).put("targetRevision", 0);
+        copy.get("items").forEach(list -> list.forEach(item ->
+                ((ObjectNode) item).put("recordId", 0)));
+        return copy;
+    }
+
+    private long dollars(String user) throws IOException {
+        return body(post(user, "/api/accounts", """
+                {"code": "USD_CASH", "name": "Dollars", "type": "ASSET", "defaultCurrency": "USD"}"""),
+                HttpStatus.CREATED).get("id").asLong();
+    }
+
+    /**
+     * D-1495: what Mum's preview shows is the same whether Dad paid the record from an account in its currency or in
+     * another one (which sends his side to "paid later" at his Accept, D-1493): two otherwise identical scenarios, one
+     * after the other in the budget, the second record untouched after the first's snapshot.
+     */
+    @Test
+    void thePreviewTellsNothingOfTheCurrencyThePartnerPaysIn() throws IOException {
+        long usd = dollars(bob);
+        JsonNode euros = record(bob, "2026-09-10", "30", dad, cash(bob));
+        AcceptingMode.everybodyAccepts(this, family);
+        long first = snapshot(alice, "In euros");
+        edit(bob, euros, "{\"amount\": \"40\"}");
+        accept(alice);
+        JsonNode same = preview(alice, first);
+
+        accept(bob);
+        JsonNode dollarRecord = created(post(bob, uri + "/records", """
+                {"date": "2026-09-10", "categoryId": %d, "amount": "30", "payerMemberId": %d,
+                 "paymentAccountId": %d, "accountAmount": "33.00"}""".formatted(groceries, dad, usd)));
+        AcceptingMode.everybodyAccepts(this, family);
+        long second = snapshot(alice, "In dollars");
+        edit(bob, dollarRecord, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(alice);
+        JsonNode other = preview(alice, second);
+
+        assertThat(counts(other)).isEqualTo(expected("RESTORED", 1));
+        assertThat(normalised(other)).isEqualTo(normalised(same));
+        assertThat(other.has("paymentLater")).isFalse();
+        assertThat(other.has("ownPaymentLater")).isFalse();
+        // Dad alone learns of it, from his own summary once the restore is written.
+        ok(restoreAt(alice, second, other.get("revision").asLong()));
+        assertThat(ok(get(bob, uri + "/pending")).get("paidLater").asInt()).isEqualTo(1);
+        assertThat(ok(get(alice, uri + "/pending")).has("paidLater")).isFalse();
+    }
+
+    private int paidLater(String user) throws IOException {
+        JsonNode summary = ok(get(user, uri + "/pending"));
+        if (!summary.has("paidLater")) {
+            assertThat(summary.has("paidLaterText")).isFalse();
+            return 0;
+        }
+        return summary.get("paidLater").asInt();
+    }
+
+    /** The records whose payment of the member is on his "Payments without a specified account" now. */
+    private long onPaidLater(long member) {
+        return jdbc.sql("""
+                SELECT count(DISTINCT l.record_id) FROM family_entry_link l
+                JOIN posting p ON p.entry_id = l.entry_id JOIN account a ON a.id = p.account_id
+                WHERE l.family_ledger_id = ? AND l.member_id = ? AND l.link_type = 'PAYMENT'
+                  AND l.detached_at IS NULL AND a.code = 'UNSPECIFIED_PAYMENTS'""").param(family).param(member)
+                .query(Long.class).single();
+    }
+
+    /**
+     * D-1496 with two restores before Dad's Accept (the review of part d): Dad's payment of a record he deleted after
+     * the snapshot goes to his "paid later" by Mum's restore; she changes the record and restores again, and his
+     * summary still counts the one payment, which is what his Accept puts there.
+     */
+    @Test
+    void twoRestoresBeforeHisAcceptCountHisPaymentOnce() throws IOException {
+        JsonNode dads = record(bob, "2026-09-10", "30", dad, cash(bob));
+        AcceptingMode.everybodyAccepts(this, family);
+        long snapshot = snapshot(alice, "Twice");
+        remove(bob, dads);
+        accept(alice);
+        restore(alice, snapshot);
+        assertThat(paidLater(bob)).isEqualTo(1);
+        // Mum's own change of the record, then the same restore again: Dad still hasn't accepted.
+        long id = dads.get("id").asLong();
+        long version = ok(get(alice, uri + "/records/" + id)).get("version").asLong();
+        ok(patch(alice, uri + "/records/" + id + "?version=" + version, "{\"comment\": \"again\"}"));
+        JsonNode second = restore(alice, snapshot);
+        assertThat(counts(second)).isEqualTo(expected("RESTORED", 1));
+        List<JsonNode> notes = restoredNotes(bob);
+        assertThat(notes).hasSize(2).allSatisfy(n -> assertThat(n.get("text").asText()).endsWith(ONE_PAID_LATER));
+
+        assertThat(paidLater(bob)).isEqualTo(1);
+        accept(bob);
+        assertThat(onPaidLater(dad)).isEqualTo(1);
+        assertThat(paidLater(bob)).isZero();
+        everyLedgerIsWhole();
+    }
+
+    /**
+     * D-1496 with a restore and its undo before Dad's Accept: his side in dollars (D-1493). His summary counts what
+     * the latest restore decides for the record, never twice, and it is what his Accept puts on his "paid later".
+     */
+    @Test
+    void aRestoreAndItsUndoBeforeHisAcceptCountWhatHisAcceptDoes() throws IOException {
+        long usd = dollars(bob);
+        accept(bob);
+        JsonNode dads = created(post(bob, uri + "/records", """
+                {"date": "2026-09-10", "categoryId": %d, "amount": "30", "payerMemberId": %d,
+                 "paymentAccountId": %d, "accountAmount": "33.00"}""".formatted(groceries, dad, usd)));
+        AcceptingMode.everybodyAccepts(this, family);
+        long snapshot = snapshot(alice, "Undo");
+        edit(bob, dads, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(alice);
+        long before = restore(alice, snapshot).get("beforeSnapshotId").asLong();
+        assertThat(paidLater(bob)).isEqualTo(1);
+
+        restore(alice, before);
+        int summary = paidLater(bob);
+        // The undo moves the amount back over his dollar side, so it goes to "paid later" too (D-1493): once.
+        assertThat(summary).isEqualTo(1);
+        accept(bob);
+        assertThat(onPaidLater(dad)).isEqualTo(summary);
+        assertThat(jdbc.sql("SELECT count(*) FROM posting WHERE account_id = ? AND currency <> 'USD'").param(usd)
+                .query(Long.class).single()).isZero();
+        everyLedgerIsWhole();
+    }
+
+    /**
+     * D-1496 per recipient: Carol takes Kid's place with an account; Dad pays two records and Carol one, each deleted
+     * by its payer after the snapshot. After Mum's restore Dad reads 2 and Carol 1, each only his own, Mum none; their
+     * Accepts put exactly those on their "paid later". Mum's preview counts none of theirs (D-1495).
+     */
+    @Test
+    void eachMemberReadsOnlyHisOwnCount() throws IOException {
+        String carol = newUser();
+        ok(get(carol, "/api/accounts"));
+        rawSql("UPDATE ledger_member SET user_sub = ?, claimed_seat = TRUE, join_date = DATE '2026-09-01', "
+                + "accepted_revision = (SELECT revision FROM ledger WHERE id = ?) WHERE id = ?", carol, family, kid);
+        JsonNode one = record(bob, "2026-09-10", "30", dad, cash(bob));
+        JsonNode two = record(bob, "2026-09-11", "20", dad, cash(bob));
+        JsonNode hers = record(carol, "2026-09-12", "10", kid, cash(carol));
+        AcceptingMode.everybodyAccepts(this, family);
+        long snapshot = snapshot(alice, "Three");
+        remove(bob, one);
+        remove(bob, two);
+        remove(carol, hers);
+        accept(alice);
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(counts(preview)).isEqualTo(expected("RETURNED", 3));
+        assertThat(preview.has("ownPaymentLater")).isFalse();
+        restore(alice, snapshot);
+
+        assertThat(paidLater(bob)).isEqualTo(2);
+        assertThat(ok(get(bob, uri + "/pending")).get("paidLaterText").asText()).isEqualTo("2 of your payments moved "
+                + "to 'Payments without a specified account': place them after you accept");
+        assertThat(paidLater(carol)).isEqualTo(1);
+        assertThat(paidLater(alice)).isZero();
+        assertThat(restoredNotes(bob).getFirst().get("text").asText()).endsWith("place them after you accept");
+        assertThat(restoredNotes(carol).getFirst().get("text").asText()).endsWith(ONE_PAID_LATER);
+        assertThat(restoredNotes(alice)).isEmpty();
+        accept(bob);
+        accept(carol);
+        assertThat(onPaidLater(dad)).isEqualTo(2);
+        assertThat(onPaidLater(kid)).isEqualTo(1);
+    }
+
+    /** D-1501: the restorer's own payment with no entry is counted for her, in her preview only. */
+    @Test
+    void theRestorerSeesHerOwnPaymentsGoingToPaidLater() throws IOException {
+        JsonNode mums = record(alice, "2026-09-10", "30", mum, cash(alice));
+        AcceptingMode.everybodyAccepts(this, family);
+        long snapshot = snapshot(alice, "Own");
+        remove(alice, mums);
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(preview.get("ownPaymentLater").asInt()).isEqualTo(1);
+        assertThat(preview.get("ownPaymentLaterNote").asText())
+                .isEqualTo("the payment goes to 'paid later'; choose the account again");
+        accept(bob);
+        JsonNode dads = preview(bob, snapshot);
+        assertThat(dads.has("ownPaymentLater")).isFalse();
+        assertThat(dads.has("ownPaymentLaterNote")).isFalse();
+        restore(alice, snapshot);
+        assertThat(paidLater(bob)).isZero();
+        assertThat(paidLater(alice)).isZero();
+    }
+
+    /** Every family entry of the user: per entry and currency, the sum of its postings (each must be 0). */
+    private List<String> unbalanced(String user) {
+        return jdbc.sql("""
+                SELECT e.id || ' ' || p.currency || ' ' || sum(p.amount) FROM journal_entry e
+                JOIN posting p ON p.entry_id = e.id JOIN ledger l ON l.id = e.ledger_id
+                JOIN ledger_member m ON m.ledger_id = l.id AND m.user_sub = ? AND l.type = 'PERSONAL'
+                GROUP BY e.id, p.currency HAVING sum(p.amount) <> 0""").param(user).query(String.class).list();
+    }
+
+    /** Mum's EUR record of 30 paid from her new dollar account (33 USD), everybody caught up. */
+    private JsonNode mumsDollarRecord(long usd) throws IOException {
+        accept(alice);
+        JsonNode mums = created(post(alice, uri + "/records", """
+                {"date": "2026-09-10", "categoryId": %d, "amount": "30", "payerMemberId": %d,
+                 "paymentAccountId": %d, "accountAmount": "33.00"}""".formatted(groceries, mum, usd)));
+        AcceptingMode.everybodyAccepts(this, family);
+        return mums;
+    }
+
+    /**
+     * The restorer's own side in another currency than the record (HIST-5d, item 3a): Mum paid a EUR record from her
+     * dollar account and moved its date and comment after the snapshot. Her restore brings the record back as at the
+     * snapshot; her dollar side stays in dollars on her account, her books and Dad's (after his Accept) are as at the
+     * snapshot, and every entry sums to zero per currency.
+     */
+    @Test
+    void theRestorerPaysFromAnAccountInAnotherCurrency() throws IOException {
+        long usd = dollars(alice);
+        JsonNode mums = mumsDollarRecord(usd);
+        long snapshot = snapshot(alice, "Dollars");
+        Map<Long, String> atSnapshot = records();
+        List<String> mumsBooks = books(alice);
+        List<String> dadsBooks = books(bob);
+        edit(alice, mums, "{\"date\": \"2026-09-12\", \"comment\": \"moved\"}");
+        assertThat(records()).isNotEqualTo(atSnapshot);
+
+        JsonNode result = restore(alice, snapshot);
+
+        assertThat(counts(result)).isEqualTo(expected("RESTORED", 1));
+        Map<Long, String> now = records();
+        atSnapshot.forEach((id, content) -> assertThat(now.get(id)).as("record %d", id).isEqualTo(content));
+        assertThat(books(alice)).isEqualTo(mumsBooks);
+        assertThat(jdbc.sql("SELECT count(*) FROM posting WHERE account_id = ? AND currency <> 'USD'").param(usd)
+                .query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM posting WHERE account_id = ? AND amount = -33").param(usd)
+                .query(Long.class).single()).isEqualTo(1);
+        assertThat(ok(get(alice, uri + "/pending")).has("paidLater")).isFalse();
+        accept(bob);
+        assertThat(books(bob)).isEqualTo(dadsBooks);
+        assertThat(unbalanced(alice)).isEmpty();
+        assertThat(unbalanced(bob)).isEmpty();
+        everyLedgerIsWhole();
+    }
+
+    /**
+     * As it is built (HIST-5d, item 3a, open for the owner): when the restore would move the amount of a record the
+     * restorer paid from an account in another currency, the plan can't name what went from her account at the
+     * snapshot's amount, so the preview blocks it with FAMILY_INVALID_TARGET and the restore is refused, nothing moved.
+     */
+    @Test
+    void theRestorersOwnSideInAnotherCurrencyBlocksAnAmountChange() throws IOException {
+        long usd = dollars(alice);
+        JsonNode mums = mumsDollarRecord(usd);
+        long snapshot = snapshot(alice, "Dollars");
+        edit(alice, mums, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(bob);
+        List<Long> before = footprint();
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(blockers(preview)).singleElement().asString().startsWith("FAMILY_INVALID_TARGET FAMILY_RECORD ")
+                .endsWith("your side is in USD and the expense in EUR: name the amount that went from the account");
+        assertThat(restoreAt(alice, snapshot, preview.get("revision").asLong()))
+                .hasStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(footprint()).isEqualTo(before);
+        assertThat(unbalanced(alice)).isEmpty();
     }
 
     @Test

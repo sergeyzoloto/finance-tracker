@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 import com.example.financetracker.ledger.ConflictException;
@@ -101,6 +102,13 @@ public class RestoreService {
 
     private static final Consumer<String> NO_HOOK = step -> { };
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /**
+     * The key of a family run's {@code counts} (SNAPSHOT, BOOK or VERSION) that holds, by member id, the ids of the
+     * records whose payment of that member, not the restorer, the restore sent to "paid later" (D-1498, D-1500). Its only
+     * readers, {@code Notifications} and {@code FamilyAcceptance}, name the same key in their SQL, each for one member.
+     */
+    public static final String PAID_LATER = "paidLater";
 
     private final JdbcClient jdbc;
     private final RestorePlanner planner;
@@ -266,7 +274,8 @@ public class RestoreService {
                     VALUES (:l, 'BOOK', NULL, :target, :r, NULL, :member, CAST(:counts AS jsonb), :parent)
                     RETURNING id""")
                     .param("l", f.ledgerId()).param("target", family.budget().m()).param("r", family.revision())
-                    .param("member", f.memberId()).param("counts", json(new LinkedHashMap<>(counts)))
+                    .param("member", f.memberId())
+                    .param("counts", json(familyRunCounts(counts, family.budget().plan(), f.memberId())))
                     .param("parent", run).query(Long.class).single();
             insertItems(f, familyRun, family.written().stream()
                     .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
@@ -347,13 +356,14 @@ public class RestoreService {
         }
 
         Map<String, Integer> counts = planned.preview().counts();
+        Map<String, Object> runCounts = familyRunCounts(counts, planned.plan(), family.memberId());
         long run = jdbc.sql("""
                 INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
                                          actor_member, counts)
                 VALUES (:l, 'SNAPSHOT', :s, :target, :r, :before, :member, CAST(:counts AS jsonb)) RETURNING id""")
                 .param("l", f).param("s", snapshotId).param("target", m).param("r", revision)
                 .param("before", before).param("member", family.memberId())
-                .param("counts", json(new LinkedHashMap<>(counts))).query(Long.class).single();
+                .param("counts", json(runCounts)).query(Long.class).single();
         insertItems(family, run, written.stream()
                 .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
         Map<String, Object> details = new LinkedHashMap<>();
@@ -567,7 +577,8 @@ public class RestoreService {
                     VALUES (:l, 'VERSION', NULL, :target, :r, NULL, :member, CAST(:counts AS jsonb), :parent)
                     RETURNING id""")
                     .param("l", f).param("target", budget.m()).param("r", revision)
-                    .param("member", family.memberId()).param("counts", json(new LinkedHashMap<>(familyCounts)))
+                    .param("member", family.memberId())
+                    .param("counts", json(familyRunCounts(familyCounts, budget.plan(), family.memberId())))
                     .param("parent", run).query(Long.class).single();
             insertItems(family, familyRun, done.stream()
                     .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
@@ -607,6 +618,25 @@ public class RestoreService {
     private long revisionOf(LedgerScope ledger) {
         return jdbc.sql("SELECT revision FROM ledger WHERE id = :l").param("l", ledger.ledgerId()).query(Long.class)
                 .single();
+    }
+
+    /**
+     * A family run's counts: the plan's outcomes and, under {@link #PAID_LATER}, each other member's record ids whose
+     * payment goes to his "paid later" (D-1496, D-1498, D-1500); the restorer's own are left out.
+     */
+    private static Map<String, Object> familyRunCounts(Map<String, Integer> counts, FamilyRestorePlanner.Plan plan,
+            long restorer) {
+        Map<String, Object> runCounts = new LinkedHashMap<>(counts);
+        Map<String, List<Long>> paidLater = new TreeMap<>();
+        plan.paidLater().forEach((member, records) -> {
+            if (member != restorer && !records.isEmpty()) {
+                paidLater.put(String.valueOf(member), List.copyOf(records));
+            }
+        });
+        if (!paidLater.isEmpty()) {
+            runCounts.put(PAID_LATER, paidLater);
+        }
+        return runCounts;
     }
 
     /** The run's items; {@code scope} is the run's ledger, as the restorer. */

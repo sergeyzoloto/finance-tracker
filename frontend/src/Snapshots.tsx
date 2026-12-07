@@ -8,7 +8,7 @@ import { useMe } from './me'
 import {
   ACCEPTANCE_OFF, ACCEPTANCE_OFF_TEXT, allBlockers, BLOCKED_TEXT, blockerText, changedCount, countLines, createPath,
   FAMILY_CONFIRM_TEXT, formatInZone, kindLabel, listPath, MEMBER_NOT_ACTIVE, MEMBER_NOT_ACTIVE_TEXT, NOT_FOUND_TEXT,
-  paymentLater, PAID_LATER_CODE, PAID_LATER_NAME, paidLaterText, pageKey, pageParam, PENDING_CODE,
+  paymentLater, restoredPaymentLater, PAID_LATER_CODE, PAID_LATER_NAME, paidLaterText, pageKey, pageParam, PENDING_CODE,
   previewPath, restoreBody, restoredText, restorePath, SAFETY_TEXT, STALE, STALE_TEXT, takerName, type Preview,
   type RestoreResult, type Snapshot, type SnapshotPage, type SnapshotScope,
 } from './snapshots'
@@ -133,7 +133,7 @@ function SnapshotSection({ scope, title, generation, onRestored }: {
       {outcome && (
         <div className="restore-outcome">
           <p className="success" role="status">{outcome.text}</p>
-          {outcome.later.count > 0 && <PaidLater count={outcome.later.count} own={outcome.later.own} />}
+          {outcome.later.count > 0 && <PaidLater count={outcome.later.count} own={outcome.later.own} done />}
         </div>
       )}
       <Errors messages={[takeError]} />
@@ -211,14 +211,14 @@ function Refusal({ ledgerId, failure, accept }: { ledgerId: number | null; failu
   return <Errors messages={[failure.message]} />
 }
 
-/** "n … payments will move…" with a link to that account's entries. */
-function PaidLater({ count, own }: { count: number; own: boolean }) {
+/** "n … payments will move…" (or "moved…" after the restore, `done`) with a link to that account's entries. */
+function PaidLater({ count, own, done = false }: { count: number; own: boolean; done?: boolean }) {
   const accounts = useApi<Account[]>('/accounts')
   const account = accounts.data?.find((a) => a.code === PAID_LATER_CODE)
   const to = account ? `/entries?accountId=${account.id}&period=all` : '/accounts'
   return (
     <p className="notice paid-later">
-      {paidLaterText(count, own)} <Link to={to}>See ‘{PAID_LATER_NAME}’</Link>
+      {paidLaterText(count, own, done)} <Link to={to}>See ‘{PAID_LATER_NAME}’</Link>
     </p>
   )
 }
@@ -267,8 +267,8 @@ function RestoreFlow({ kind, ledgerId, snapshot, onClose, onRestored }: {
     setFailure(undefined)
     try {
       const answer = await api<RestoreResult>(restorePath(scope, snapshot.id), 'POST', restoreBody(preview))
-      // The count as the confirmed preview said it, frozen with the outcome.
-      onRestored({ text: restoredText(snapshot.name, changedCount(answer)), later: paymentLater(preview) })
+      // The count frozen with the outcome: a family restore's from its answer, a book restore's from the preview.
+      onRestored({ text: restoredText(snapshot.name, changedCount(answer)), later: restoredPaymentLater(preview, answer) })
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.code === PENDING_CODE && ledgerId === null) {
         // A book restore refused for changes waiting in a family budget: the new preview names it, with its Accept.

@@ -577,7 +577,7 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
     }
 
     @Test
-    void hisOwnSideInAnotherCurrencyThatTheAmountWouldMoveIsAnInvalidTarget() throws IOException {
+    void hisOwnSideInAnotherCurrencyThatTheAmountWouldMoveGoesToPaidLater() throws IOException {
         long dollars = body(post(alice, "/api/accounts", """
                 {"code": "USD_CASH", "name": "Dollars", "type": "ASSET", "defaultCurrency": "USD"}"""),
                 HttpStatus.CREATED).get("id").asLong();
@@ -587,11 +587,13 @@ class FamilyRestorePreviewApiTests extends FamilyApiTest {
         long snapshot = snapshot(alice);
         edit(alice, record, """
                 {"amount": "40", "accountAmount": "44.00"}""");
-        long id = record.get("id").asLong();
 
-        assertThat(blockers(budget(preview(alice, snapshot), family))).containsExactly(
-                "FAMILY_INVALID_TARGET FAMILY_RECORD " + id + ": family record " + id + ": your side is in USD and "
-                        + "the expense in EUR: name the amount that went from the account");
+        // D-1499 = B, D-1512: no refusal; her side goes to her "paid later" in the expense's currency.
+        JsonNode home = budget(preview(alice, snapshot), family);
+        assertThat(blockers(home)).isEmpty();
+        assertThat(counts(home)).isEqualTo(expected("RESTORED", 1));
+        assertThat(home.get("paymentLater").asInt()).isEqualTo(1);
+        assertThat(home.get("paymentLaterNote").asText()).isNotBlank();
     }
 
     @Test

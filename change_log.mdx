@@ -3,6 +3,32 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-07 · HIST-5e: the restorer's own foreign-currency payment goes to "paid later" (D-1499 = B, D-1512 to D-1518)
+
+Committed as `feat(history): the restorer's own foreign-currency payment goes to "paid later" (HIST-5e, D-1499 = B, D-1512–D-1518)`, the commit that adds this entry.
+
+**Changes**
+- D-1499 (owner) = B. The restorer may have paid a family record from her own account in another currency than the record's. A restore that changes the record's amount no longer refuses with `FAMILY_INVALID_TARGET`: her side goes to her own "Payments without a specified account" in the record's currency, written in the restore itself (`FamilyRecordRules.restoreCheck` sets `ownLater`, `FamilyRestorePlanner` marks it, and the existing `Restored(true)` posting path writes it; D-1512). This holds for family-snapshot, book-snapshot and single-record version restores. A date- or comment-only change keeps her side on its account. `FAMILY_INVALID_TARGET` stays for every other cause.
+- The family preview's `ownPaymentLater` counts these records. The run's `counts.paidLater` now stores the restorer's ids too (D-1513). The pending summary and the notification text skip a reader's own runs (D-1514). The restore answer gets `ownPaymentLater` and `ownPaymentLaterText`, both only above 0 (D-1515).
+- D-1518 (owner) reverses D-1516: the shared family RESTORE Activity event carries no `restorerPaymentLater` and no suffix. The restorer sees her count only in the restore answer and on the History page.
+- History page: after a family restore, the outcome's "paid later" line takes its count from the answer (D-1517). After a restore it reads "moved … place them"; the preview and the confirmation keep "will move".
+- New tests: `FamilyRestoreCheckTests` (`ownLater` on a foreign-currency side, off on a same-currency one, and `FAMILY_INVALID_TARGET` still raised for an amount with too many decimals; `FamilyRestorePlanner.blocker` is now package-private for it). In `FamilySnapshotRestoreAcceptingApiTests`, another member's view of the Activity event is the same whether or not the restorer's side moved, and a D-1514 test forces her `accepted_revision` below her own run (with the filter removed it fails, which was checked). Other tests are in `BookSnapshotAcceptingApiTests`, `FamilyVersionRestoreAcceptingApiTests`, `FamilyRestorePreviewApiTests` and `Snapshots.test.tsx`.
+- ADR 0006 16.10, `backend-map.md`, `frontend-map.md` and `test-catalog.md` are updated.
+
+**Verified**
+- `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1` (quick tier, after the fixes): exit 0, `Tests run: 1177, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 625 s.
+- `cd frontend && npm test`: exit 0, `Test Files 70 passed (70)`, `Tests 946 passed (946)`.
+- Strict review of the first round: APPROVED with 6 minor comments. The owner's fixes (D-1518, the tense, the two tests) were not reviewed again.
+- `cd e2e && npm run e2e:local` (acceptance off): the first run after the fixes gave exit 1, 34 passed, 12 failed, 10 skipped. Every failure was D-29's invite limit (429, the second run within the hour). After `./stop.sh` and `./dev.sh` the next run gave exit 0, 46 passed, 10 skipped, 0 failed, Result PASSED, 765 s.
+- `npm run test:guards` (first round): exit 1, tests 39, pass 38, fail 1 ("everything as expected"). The same failure is recorded on unchanged HEAD (SNAP-UI-1); it is left for ACC-E2E.
+- `scripts/check-forbidden-names.sh`: exit 0.
+
+**Open**
+- For ACC-E2E: tests with acceptance off and for a settlement side, and the guards' known failure.
+- No test for D-1514's `Notifications` lookup (only the pending summary has one).
+- Not automated: the restorer's foreign-currency case in a real browser. The local e2e runs with acceptance off, so the family restore spec skips.
+- The owner can correct D-1512 to D-1515 and D-1517 (Claude's). Not pushed.
+
 ## 2026-12-07 · SNAP-UI-1: the History page, book and family-budget snapshots (D-1502 to D-1511)
 
 Committed as `feat(history-ui): the History page, book and family-budget snapshots with preview and restore (SNAP-UI-1, D-1502–D-1511)`, the commit that adds this entry.

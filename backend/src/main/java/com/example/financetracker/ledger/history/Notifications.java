@@ -203,7 +203,7 @@ public class Notifications {
                                     AS paid_later
                          FROM restore_run rr
                          WHERE n.kind = 'FAMILY_RESTORED' AND rr.ledger_id = n.ledger_id
-                           AND rr.revision = n.to_revision
+                           AND rr.revision = n.to_revision AND rr.actor_member IS DISTINCT FROM n.recipient_member_id
                            AND jsonb_typeof(rr.counts -> 'paidLater' -> CAST(n.recipient_member_id AS text)) = 'array'
                          ORDER BY rr.id LIMIT 1) pl ON TRUE
                 WHERE m.user_sub = :userId AND m.status = 'ACTIVE'

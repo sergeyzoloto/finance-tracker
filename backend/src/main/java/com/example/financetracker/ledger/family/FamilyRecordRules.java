@@ -579,8 +579,11 @@ final class FamilyRecordRules {
      * and basis give with today's members, and the paying side.
      *
      * @param shares null when a violation stopped the split
+     * @param ownLater whether the restorer's own paying side, on an account of hers in another currency than the
+     *        target's whose amount the restore moves, goes to her "Payments without a specified account" (D-1499 = B,
+     *        D-1512): the snapshot holds no amount of her account, so the side is the record's, in its currency
      */
-    record Checked(List<Violation> violations, List<Share> shares, Side side) {
+    record Checked(List<Violation> violations, List<Share> shares, Side side, boolean ownLater) {
     }
 
     /**
@@ -636,15 +639,25 @@ final class FamilyRecordRules {
             ownSide = target.payerId() == me;
         }
         Side side = Side.of(target.amount(), currency);
+        boolean ownLater = false;
         // The same paying member and the same sides as now: whoever's the paying side is, it stays where it is.
         boolean sameSides = target.type().equals(live.type()) && target.payerId() == live.payerId()
                 && Objects.equals(target.payeeId(), live.payeeId());
         if (violations.isEmpty() && ownSide && !later && ownAccountId != null) {
             // His own side stays on the account it is on (FamilyPostingService.Unchanged): it follows the record's
             // amount there, as a change of the amount would (keptSide).
-            side = amountChanged ? side(new FamilyPostingService.OwnAccount(ownAccountId, null), ownAccountDefault,
-                    target.amount(), currency, null, null, live, ownAccountId, true, me, violations, type,
-                    way(type, !type.equals(SETTLEMENT) || target.payerId() == me)) : sideOf(live);
+            if (amountChanged) {
+                // D-1512: with no amount of her account to name, a side in another currency than the target's (the
+                // only refusal side() can give here) goes to her "paid later" in the record's currency instead.
+                List<Violation> own = new ArrayList<>();
+                Side kept = side(new FamilyPostingService.OwnAccount(ownAccountId, null), ownAccountDefault,
+                        target.amount(), currency, null, null, live, ownAccountId, true, me, own, type,
+                        way(type, !type.equals(SETTLEMENT) || target.payerId() == me));
+                ownLater = !own.isEmpty();
+                side = ownLater ? Side.of(target.amount(), currency) : kept;
+            } else {
+                side = sideOf(live);
+            }
         } else if (!later && !amountChanged && sameSides && !ownSide) {
             // Another member's paying side, which the record's amount doesn't move: as it is, in its own currency
             // (D-87), as an edit of the category, split or comment keeps it (changedSide). A move of it is
@@ -652,7 +665,7 @@ final class FamilyRecordRules {
             side = sideOf(live);
         }
         if (type.equals(SETTLEMENT) || !amountValid(violations)) {
-            return new Checked(violations, type.equals(SETTLEMENT) ? List.of() : null, side);
+            return new Checked(violations, type.equals(SETTLEMENT) ? List.of() : null, side, ownLater);
         }
         // Today's members: a share member who left is named, not dropped; one of 0 who left takes no part.
         Map<Long, ShareRow> basis = new LinkedHashMap<>();
@@ -678,10 +691,10 @@ final class FamilyRecordRules {
                 violations.add(new Violation(NO_MEMBERS, null, "no active member shares %s of %s"
                         .formatted(article(type), date)));
             }
-            return new Checked(violations, null, side);
+            return new Checked(violations, null, side, ownLater);
         }
         List<Share> shares = resplit(target, basis, target.amount(), false, scale, date, target.payerId(), members,
                 guests, violations);
-        return new Checked(violations, violations.size() > before ? null : shares, side);
+        return new Checked(violations, violations.size() > before ? null : shares, side, ownLater);
     }
 }

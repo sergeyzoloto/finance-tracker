@@ -2553,3 +2553,46 @@ gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint chan
   on a re-render of the page; the outcome shows with the section and the flow closes; one reload of the section after a
   restore; an Accept, in the preview or after a refused write, previews again; a book preview names each family budget
   with changes waiting and offers its Accept and link; Continue and Restore are disabled while a request runs.
+
+### 16.10 HIST-5e as built (2026-12-07)
+
+- D-1499 (owner) = B: the restorer's own paying side on an account of hers in another currency than the record, whose
+  amount a restore moves (family snapshot, book snapshot through its family part, a family record's version restore),
+  no longer blocks it. Her side goes to her own "Payments without a specified account" in the record's currency, as
+  D-1493 does for another member's side, and she places it herself later. A restore that moves no amount (date,
+  comment) keeps her side on her account in its currency, as before. FAMILY_INVALID_TARGET stays for every other cause.
+- D-1512 (Claude's) Where: `FamilyRecordRules.restoreCheck` runs her side's rule as before and, when its only possible
+  refusal (no amount of her account to name) comes, sets `Checked.ownLater` and takes the record's side instead of a
+  violation; `FamilyRestorePlanner.plan` then marks the record's payment `later`, so the write posts
+  `FamilyPostingService.Restored(true)`, which puts her side on her placeholder in the write itself (with acceptance on
+  the restore posts her own books, D-1161). It counts in the book preview's `paymentLater` (D-1497 only forbids other
+  members' foreign sides; hers is her own) and in `Plan.paidLater` under her member id, so the family snapshot's
+  `ownPaymentLater` counts it (D-1501; D-1495's identical-JSON test is about another member's side and still holds).
+  It applies with acceptance off too (the book and version restores), and to a settlement side she recorded.
+- D-1513 (Claude's) The family run's `counts.paidLater` now holds the restorer's own record ids too (all her payments
+  the plan sends to "paid later": D-1312's with no entry and D-1512's), each record once, under her member id.
+- D-1514 (Claude's) So that her own ids never reach her pending summary or a notification, both readers skip a run
+  whose `actor_member` is the reader: `FamilyAcceptance.paidLaterForMe` still decides each record by the latest run
+  that wrote it, but counts it only when that run isn't the member's own; `Notifications.page` reads the paid-later
+  count only from a run by someone else (she gets no notification of her own restore anyway). A later restore by
+  another member decides by its own list, which names her only for what it sends to her "paid later".
+- D-1515 (Claude's) The answers say her count, only above 0: the family snapshot restore's result has
+  `ownPaymentLater` and `ownPaymentLaterText` ("2 of your payments moved to 'Payments without a specified account':
+  place them", "place it" for one); a book or version restore has them on the family budget's entry of `families`.
+- D-1516 (Claude's, reversed by D-1518) The family RESTORE event is the budget's, which every member sees, so it doesn't say "your": its
+  details have `restorerPaymentLater` (only above 0), and the family snapshot's `text` ends "; n of the restorer's
+  payments moved to 'Payments without a specified account'".
+- D-1517 (Claude's) The History page's outcome line after a family snapshot's restore takes the count from the
+  restore's answer (`ownPaymentLater`, absent meaning none); a book restore's stays the confirmed preview's neutral
+  sum (D-1511). The wording of D-1508 is unchanged: it reads right for this case as well. (Changed in the review
+  round: the outcome line's tense, see below.)
+- D-1518 (owner, reverses D-1516) The family RESTORE Activity event, which every member sees, doesn't reveal the
+  restorer's paid-later count: its details have no `restorerPaymentLater`, and the family snapshot's `text` is only
+  `Restored "<name>": n records changed` (D-1491). The restorer sees her count only in the restore's answer
+  (`ownPaymentLater` / `ownPaymentLaterText`, D-1515) and on the History page (D-1517). Another member's view of the
+  event is the same whether or not her side moved to "paid later" (`FamilySnapshotRestoreAcceptingApiTests`).
+- Review round, the outcome line's tense (against D-1508 and D-1517): after the restore the History page's outcome
+  line says what happened, "n of your payments moved to 'Payments without a specified account' — place them." and, for
+  a book snapshot, "n payments in your family budgets moved to 'Payments without a specified account' — place them."
+  (D-1511). The preview and the confirmation, before the restore, keep "will move … — place them after the restore".
+  `paidLaterText(n, own, done)` in `snapshots.ts`.

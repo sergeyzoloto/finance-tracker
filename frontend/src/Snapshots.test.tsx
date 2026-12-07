@@ -211,6 +211,20 @@ describe('the restore preview', () => {
     expect(within(flow).getByText('In the family budget “Home”:')).toBeTruthy()
   })
 
+  it('says a book restore’s paid-later payments “will move” until it is written and “moved” after it', async () => {
+    const flow = await openRestore({
+      [BOOK()]: list([snap(1)]),
+      'POST /api/snapshots/1/restore-preview': bookPreview({ families: [{ ledgerId: 7, name: 'Home', counts: { RESTORED: 1 }, items: {}, paymentLater: 2, recalculated: 0, keptOtherMember: [], blockers: [] }], skippedBudgets: [] }),
+      'POST /api/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 12, beforeSnapshotId: 2, counts: { RESTORED: 1 }, families: [{ ledgerId: 7, counts: { RESTORED: 1 } }] } },
+      'GET /api/accounts': { status: 200, body: [] },
+    })
+    fireEvent.click(await within(flow).findByRole('button', { name: 'Continue' }))
+    expect(within(flow).getByText(/^2 payments in your family budgets will move to ‘Payments without a specified account’ — place them after the restore\./)).toBeTruthy()
+    fireEvent.click(within(flow).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByText(/^2 payments in your family budgets moved to ‘Payments without a specified account’ — place them\./)).toBeTruthy()
+    expect(screen.queryByText(/will move/)).toBeNull()
+  })
+
   it('shows blockers in plain words and offers no Continue', async () => {
     const flow = await openRestore({
       [BOOK()]: list([snap(1)]),
@@ -280,7 +294,7 @@ describe('confirming and restoring', () => {
     const flow = await openRestore({
       [BOOK()]: list([]), [FAM()]: list([snap(1)]),
       'POST /api/family-ledgers/7/snapshots/1/restore-preview': familyPreview({ ownPaymentLater: 1 }),
-      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 1 } } },
+      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 1 }, ownPaymentLater: 1 } },
       'GET /api/accounts': { status: 200, body: [] },
     }, [home])
     fireEvent.click(await within(flow).findByRole('button', { name: 'Continue' }))
@@ -288,10 +302,37 @@ describe('confirming and restoring', () => {
     expect(within(flow).getByText(FAMILY_CONFIRM_TEXT)).toBeTruthy()
     fireEvent.click(within(flow).getByRole('button', { name: 'Restore' }))
     expect(await screen.findByText('Restored “Snap 1”: 1 record changed.')).toBeTruthy()
-    expect(screen.getByText(/1 of your payments will move/)).toBeTruthy()
+    expect(screen.getByText(/^1 of your payments moved to ‘Payments without a specified account’ — place it\./)).toBeTruthy()
+    expect(screen.queryByText(/will move/)).toBeNull()
     expect(screen.getByRole('link', { name: /See/ }).getAttribute('href')).toBe('/accounts')
     expect(screen.queryByRole('region', { name: 'Restore “Snap 1”' })).toBeNull()
     expect(calls.find((c) => c.url.endsWith('/restore'))!.body).toEqual({ atRevision: 12 })
+  })
+
+  it('shows the family restore’s own paid-later count after it, also for a payment paid in another currency', async () => {
+    const flow = await openRestore({
+      [BOOK()]: list([]), [FAM()]: list([snap(1)]),
+      'POST /api/family-ledgers/7/snapshots/1/restore-preview': familyPreview({ ownPaymentLater: 2 }),
+      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 2 }, ownPaymentLater: 2, ownPaymentLaterText: 'ignored' } },
+      'GET /api/accounts': { status: 200, body: [] },
+    }, [home])
+    expect(await within(flow).findByText(/2 of your payments will move/)).toBeTruthy()
+    fireEvent.click(within(flow).getByRole('button', { name: 'Continue' }))
+    fireEvent.click(within(flow).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByText('Restored “Snap 1”: 2 records changed.')).toBeTruthy()
+    expect(screen.getByText(/^2 of your payments moved to ‘Payments without a specified account’ — place them\./)).toBeTruthy()
+  })
+
+  it('shows no paid-later line after a family restore whose answer has no count', async () => {
+    const flow = await openRestore({
+      [BOOK()]: list([]), [FAM()]: list([snap(1)]),
+      'POST /api/family-ledgers/7/snapshots/1/restore-preview': familyPreview(),
+      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 1 } } },
+    }, [home])
+    fireEvent.click(await within(flow).findByRole('button', { name: 'Continue' }))
+    fireEvent.click(within(flow).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByText('Restored “Snap 1”: 1 record changed.')).toBeTruthy()
+    expect(screen.queryByText(/of your payments (will move|moved)/)).toBeNull()
   })
 
   it('previews again on RESTORE_STALE, says why and asks to confirm again', async () => {
@@ -362,14 +403,14 @@ describe('confirming and restoring', () => {
     const flow = await openRestore({
       [BOOK()]: list([]), [FAM()]: list([snap(1)]),
       'POST /api/family-ledgers/7/snapshots/1/restore-preview': () => ++previews === 1 ? familyPreview({ ownPaymentLater: 1 }) : familyPreview(),
-      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 1 } } },
+      'POST /api/family-ledgers/7/snapshots/1/restore': { status: 200, body: { runId: 1, revision: 13, beforeSnapshotId: 2, counts: { RESTORED: 1 }, ownPaymentLater: 1 } },
       'GET /api/accounts': { status: 200, body: [] },
     }, [home], () => {})
     fireEvent.click(await within(flow).findByRole('button', { name: 'Continue' }))
     fireEvent.click(within(flow).getByRole('button', { name: 'Restore' }))
     expect(await screen.findByText('Restored “Snap 1”: 1 record changed.')).toBeTruthy()
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/family-ledgers/7/snapshots?page=0&size=20')).toHaveLength(2))
-    expect(screen.getByText(/1 of your payments will move/)).toBeTruthy()
+    expect(screen.getByText(/1 of your payments moved/)).toBeTruthy()
     expect(previews).toBe(1)
   })
 })

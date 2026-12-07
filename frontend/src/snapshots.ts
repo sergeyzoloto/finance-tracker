@@ -64,7 +64,9 @@ export interface RestoreResult {
   revision: number
   beforeSnapshotId?: number
   counts: Record<string, number>
-  families?: { ledgerId: number; counts: Record<string, number> }[]
+  families?: { ledgerId: number; counts: Record<string, number>; ownPaymentLater?: number }[]
+  /** A family snapshot's restore: how many of the user's own payments it moved to "paid later" (only above 0). */
+  ownPaymentLater?: number
 }
 
 /** Snapshots per page. */
@@ -168,13 +170,29 @@ export const paymentLater = (preview: Preview): { count: number; own: boolean } 
   'revision' in preview ? { count: preview.ownPaymentLater ?? 0, own: true }
     : { count: (preview.families ?? []).reduce((n, f) => n + (f.paymentLater ?? 0), 0), own: false }
 
+/**
+ * The outcome's "paid later" line after the restore: a family snapshot's from the restore's own answer (the count it
+ * wrote, the same plan as the confirmed preview's); a book snapshot's as its confirmed preview said it.
+ */
+export const restoredPaymentLater = (preview: Preview, result: RestoreResult): { count: number; own: boolean } =>
+  'revision' in preview ? { count: result.ownPaymentLater ?? 0, own: true } : paymentLater(preview)
+
 export const PAID_LATER_NAME = 'Payments without a specified account'
 /** The personal account that holds them (`CrossLedgerWriter.PLACEHOLDER_CODE`). */
 export const PAID_LATER_CODE = 'UNSPECIFIED_PAYMENTS'
 
-export const paidLaterText = (n: number, own = true) => own
-  ? `${n} of your payments will move to ‘${PAID_LATER_NAME}’ — place ${n === 1 ? 'it' : 'them'} after the restore.`
-  : `${n} ${n === 1 ? 'payment' : 'payments'} in your family budgets will move to ‘${PAID_LATER_NAME}’ — place ${n === 1 ? 'it' : 'them'} after the restore.`
+/**
+ * "n … payments will move to …" before the restore (preview, confirmation); "… moved to …" in the outcome after it
+ * (`done`, D-1518).
+ */
+export const paidLaterText = (n: number, own = true, done = false) => {
+  const them = n === 1 ? 'it' : 'them'
+  const moves = done ? 'moved' : 'will move'
+  const place = done ? `place ${them}.` : `place ${them} after the restore.`
+  return own
+    ? `${n} of your payments ${moves} to ‘${PAID_LATER_NAME}’ — ${place}`
+    : `${n} ${n === 1 ? 'payment' : 'payments'} in your family budgets ${moves} to ‘${PAID_LATER_NAME}’ — ${place}`
+}
 
 export const PENDING_CODE = 'FAMILY_PENDING_CHANGES'
 export const ACCEPTANCE_OFF = 'FAMILY_ACCEPTANCE_OFF'

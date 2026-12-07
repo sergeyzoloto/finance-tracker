@@ -47,15 +47,48 @@ public class RestoreService {
 
     /**
      * The answer of a restore: the personal plan's count per outcome, and with the family switch on each family budget
-     * the restore wrote to (HIST-4 part c, D-1320); {@code families} is null, and left out of the JSON, when none.
+     * the restore wrote to (HIST-4 part c, D-1320); {@code families} is null, and left out of the JSON, when none. A
+     * family snapshot's restore also says how many of the restorer's own payments it moved to "Payments without a
+     * specified account" ({@code ownPaymentLater} and its text, only above 0, D-1515).
      */
     public record Result(long runId, long revision, long beforeSnapshotId, Map<String, Integer> counts,
-            @JsonInclude(JsonInclude.Include.NON_NULL) List<FamilyResult> families) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<FamilyResult> families,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer ownPaymentLater,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String ownPaymentLaterText) {
+
+        Result(long runId, long revision, long beforeSnapshotId, Map<String, Integer> counts,
+                List<FamilyResult> families) {
+            this(runId, revision, beforeSnapshotId, counts, families, null, null);
+        }
     }
 
-    /** One family budget the restore wrote to: its run, the revision it took there and its plan's counts. */
-    public record FamilyResult(long ledgerId, long runId, long revision, Map<String, Integer> counts) {
+    /**
+     * One family budget the restore wrote to: its run, the revision it took there, its plan's counts and how many of
+     * the restorer's own payments there it moved to "Payments without a specified account" (only above 0, D-1515).
+     */
+    public record FamilyResult(long ledgerId, long runId, long revision, Map<String, Integer> counts,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer ownPaymentLater,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String ownPaymentLaterText) {
+
+        FamilyResult(long ledgerId, long runId, long revision, Map<String, Integer> counts, int own) {
+            this(ledgerId, runId, revision, counts, own > 0 ? own : null, ownPaidLaterSentence(own));
+        }
     }
+
+    /**
+     * The restorer's own count's sentence (D-1515): "2 of your payments moved to 'Payments without a specified
+     * account': place them"; null for 0.
+     */
+    public static String ownPaidLaterSentence(int own) {
+        return own <= 0 ? null : "%d of your payments moved to 'Payments without a specified account': place %s"
+                .formatted(own, own == 1 ? "it" : "them");
+    }
+
+    /** How many of the restorer's own payments the plan sends to "paid later" (D-1312, D-1512). */
+    private static int own(FamilyRestorePlanner.Plan plan, long restorer) {
+        return plan.paidLater().getOrDefault(restorer, java.util.Set.of()).size();
+    }
+
 
     /** The plan has blockers: nothing was written. */
     public static final class BlockedException extends RuntimeException {
@@ -105,8 +138,9 @@ public class RestoreService {
 
     /**
      * The key of a family run's {@code counts} (SNAPSHOT, BOOK or VERSION) that holds, by member id, the ids of the
-     * records whose payment of that member, not the restorer, the restore sent to "paid later" (D-1498, D-1500). Its only
-     * readers, {@code Notifications} and {@code FamilyAcceptance}, name the same key in their SQL, each for one member.
+     * records whose payment of that member the restore sent to "paid later" (D-1498, D-1500), the restorer's own too
+     * (D-1513). Its only readers, {@code Notifications} and {@code FamilyAcceptance}, name the same key in their SQL,
+     * each for one member other than the run's actor (D-1514).
      */
     public static final String PAID_LATER = "paidLater";
 
@@ -275,7 +309,7 @@ public class RestoreService {
                     RETURNING id""")
                     .param("l", f.ledgerId()).param("target", family.budget().m()).param("r", family.revision())
                     .param("member", f.memberId())
-                    .param("counts", json(familyRunCounts(counts, family.budget().plan(), f.memberId())))
+                    .param("counts", json(familyRunCounts(counts, family.budget().plan())))
                     .param("parent", run).query(Long.class).single();
             insertItems(f, familyRun, family.written().stream()
                     .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
@@ -283,9 +317,11 @@ public class RestoreService {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("runId", familyRun);
             event.put("counts", counts);
+            // D-1518: the event, which every member sees, doesn't carry the restorer's own count.
+            int own = own(family.budget().plan(), f.memberId());
             activity.log(scope.userId(), f.ledgerId(), EVENT, null, null, family.revision(), event);
             notifications.familyRestored(f.ledgerId(), f.memberId(), family.revision(), family.written().size());
-            results.add(new FamilyResult(f.ledgerId(), familyRun, family.revision(), counts));
+            results.add(new FamilyResult(f.ledgerId(), familyRun, family.revision(), counts, own));
         }
         return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
     }
@@ -356,7 +392,7 @@ public class RestoreService {
         }
 
         Map<String, Integer> counts = planned.preview().counts();
-        Map<String, Object> runCounts = familyRunCounts(counts, planned.plan(), family.memberId());
+        Map<String, Object> runCounts = familyRunCounts(counts, planned.plan());
         long run = jdbc.sql("""
                 INSERT INTO restore_run (ledger_id, kind, snapshot_id, target_revision, revision, before_snapshot_id,
                                          actor_member, counts)
@@ -377,11 +413,13 @@ public class RestoreService {
         int changed = (int) written.stream().filter(w -> w.type() == RecordType.FAMILY_RECORD).count();
         details.put("changed", changed);
         details.put("text", familyRestoreText(planned.snapshotName(), changed));
+        // D-1518: the event, which every member sees, doesn't carry the restorer's own count; only her answer does.
+        int own = own(planned.plan(), family.memberId());
         activity.log(family.userId(), f, EVENT, "SNAPSHOT", snapshotId, revision, details);
         if (!written.isEmpty()) {
             notifications.familyRestored(f, family.memberId(), revision, changed);
         }
-        return new Result(run, revision, before, counts, null);
+        return new Result(run, revision, before, counts, null, own > 0 ? own : null, ownPaidLaterSentence(own));
     }
 
     /** The Activity line of a family snapshot's restore (D-1491): {@code Restored "<name>": n records changed}. */
@@ -578,7 +616,7 @@ public class RestoreService {
                     RETURNING id""")
                     .param("l", f).param("target", budget.m()).param("r", revision)
                     .param("member", family.memberId())
-                    .param("counts", json(familyRunCounts(familyCounts, budget.plan(), family.memberId())))
+                    .param("counts", json(familyRunCounts(familyCounts, budget.plan())))
                     .param("parent", run).query(Long.class).single();
             insertItems(family, familyRun, done.stream()
                     .map(w -> new Item(w.type(), w.id(), Outcome.valueOf(w.outcome()), w.write())).toList());
@@ -590,9 +628,11 @@ public class RestoreService {
             event.put("recordId", recordId);
             event.put("seq", seq);
             event.put("label", label);
+            // D-1518: the event, which every member sees, doesn't carry the restorer's own count.
+            int own = own(budget.plan(), family.memberId());
             activity.log(scope.userId(), f, EVENT, null, null, revision, event);
             notifications.familyRestored(f, family.memberId(), revision, done.size());
-            results.add(new FamilyResult(f, familyRun, revision, familyCounts));
+            results.add(new FamilyResult(f, familyRun, revision, familyCounts, own));
         }
         return new Result(run, taken, before, plan.preview().counts(), results.isEmpty() ? null : List.copyOf(results));
     }
@@ -621,15 +661,15 @@ public class RestoreService {
     }
 
     /**
-     * A family run's counts: the plan's outcomes and, under {@link #PAID_LATER}, each other member's record ids whose
-     * payment goes to his "paid later" (D-1496, D-1498, D-1500); the restorer's own are left out.
+     * A family run's counts: the plan's outcomes and, under {@link #PAID_LATER}, each member's record ids whose
+     * payment goes to his "paid later" (D-1496, D-1498, D-1500), the restorer's own included (D-1513; their readers
+     * skip the run's own actor, D-1514).
      */
-    private static Map<String, Object> familyRunCounts(Map<String, Integer> counts, FamilyRestorePlanner.Plan plan,
-            long restorer) {
+    private static Map<String, Object> familyRunCounts(Map<String, Integer> counts, FamilyRestorePlanner.Plan plan) {
         Map<String, Object> runCounts = new LinkedHashMap<>(counts);
         Map<String, List<Long>> paidLater = new TreeMap<>();
         plan.paidLater().forEach((member, records) -> {
-            if (member != restorer && !records.isEmpty()) {
+            if (!records.isEmpty()) {
                 paidLater.put(String.valueOf(member), List.copyOf(records));
             }
         });

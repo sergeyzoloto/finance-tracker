@@ -639,6 +639,13 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM posting WHERE account_id = ? AND amount = -33").param(usd)
                 .query(Long.class).single()).isEqualTo(1);
         assertThat(ok(get(alice, uri + "/pending")).has("paidLater")).isFalse();
+        // HIST-5e: nothing moves to "paid later" when the amount stays (D-1499 = B changes only an amount change).
+        assertThat(result.has("ownPaymentLater")).isFalse();
+        assertThat(paidLaterLines(jdbc, alice)).isEmpty();
+        assertThat(runPaidLater(result.get("runId").asLong(), mum)).isEqualTo("null");
+        assertThat(restoreEvent().has("restorerPaymentLater")).isFalse();
+        // D-1518: Dad's view of the event is the same as after the restore that moves her side (the test below).
+        assertThat(dadsViewOfTheRestore(result)).isEqualTo(expectedRestoreEvent("Dollars", result, 1));
         accept(bob);
         assertThat(books(bob)).isEqualTo(dadsBooks);
         assertThat(unbalanced(alice)).isEmpty();
@@ -647,26 +654,167 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
     }
 
     /**
-     * As it is built (HIST-5d, item 3a, open for the owner): when the restore would move the amount of a record the
-     * restorer paid from an account in another currency, the plan can't name what went from her account at the
-     * snapshot's amount, so the preview blocks it with FAMILY_INVALID_TARGET and the restore is refused, nothing moved.
+     * The user's lines on her "Payments without a specified account" as "CURRENCY amount" (2 decimals), sorted. Shared
+     * by the HIST-5e tests of the book and the version restore.
+     */
+    static List<String> paidLaterLines(org.springframework.jdbc.core.simple.JdbcClient jdbc, String user) {
+        List<String> lines = new ArrayList<>(jdbc.sql("""
+                SELECT p.currency, p.amount FROM posting p
+                JOIN account a ON a.id = p.account_id
+                JOIN ledger_member m ON m.ledger_id = a.ledger_id AND m.user_sub = ? AND m.ledger_type = 'PERSONAL'
+                WHERE a.code = 'UNSPECIFIED_PAYMENTS'""").param(user)
+                .query((row, n) -> row.getString(1) + " " + row.getBigDecimal(2)
+                        .setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString()).list());
+        lines.sort(null);
+        return lines;
+    }
+
+    /** The record ids a run's {@code counts.paidLater} names for the member, as JSON text ("null" for none). */
+    private String runPaidLater(long run, long member) {
+        return jdbc.sql("SELECT coalesce(counts -> 'paidLater' -> ?, 'null'::jsonb)::text FROM restore_run WHERE id = ?")
+                .param(String.valueOf(member)).param(run).query(String.class).single();
+    }
+
+    /**
+     * Dad's view, through the Activity API, of the RESTORE event of the run the answer names: its details with the ids
+     * that differ from one restore to another (snapshot, before snapshot, run) replaced by 0 (D-1518).
+     */
+    private JsonNode dadsViewOfTheRestore(JsonNode result) throws IOException {
+        long run = result.get("runId").asLong();
+        for (JsonNode event : ok(get(bob, "/api/activity?size=200")).get("content")) {
+            JsonNode details = event.get("details");
+            if (event.get("kind").asText().equals("RESTORE") && details.path("runId").asLong() == run) {
+                com.fasterxml.jackson.databind.node.ObjectNode normalised = details.deepCopy();
+                normalised.put("snapshotId", 0).put("beforeSnapshotId", 0).put("runId", 0);
+                return normalised;
+            }
+        }
+        throw new AssertionError("Dad sees no RESTORE event of run " + run);
+    }
+
+    /** A family snapshot restore's event details, normalised as {@link #dadsViewOfTheRestore} does them. */
+    private JsonNode expectedRestoreEvent(String name, JsonNode result, int changed) {
+        com.fasterxml.jackson.databind.node.ObjectNode details = json.createObjectNode();
+        details.put("kind", "SNAPSHOT").put("snapshotId", 0).put("name", name).put("beforeSnapshotId", 0)
+                .put("runId", 0).set("counts", result.get("counts"));
+        details.put("changed", changed)
+                .put("text", "Restored \"%s\": %d %s changed".formatted(name, changed, changed == 1 ? "record" : "records"));
+        return details;
+    }
+
+    /** The budget's latest RESTORE event's details. */
+    private JsonNode restoreEvent() throws IOException {
+        return json.readTree(jdbc.sql("""
+                SELECT details::text FROM activity_event WHERE ledger_id = ? AND kind = 'RESTORE'
+                ORDER BY id DESC LIMIT 1""").param(family).query(String.class).single());
+    }
+
+    /**
+     * D-1499 = B (HIST-5e, D-1512 to D-1516): when the restore moves the amount of a record the restorer paid from an
+     * account in another currency, her side goes to her own "Payments without a specified account" in the record's
+     * currency, for her to place; the preview and the answer count it, the run stores it for her, the Activity says it,
+     * and neither her pending summary nor Dad's counts it. Restoring the BEFORE_RESTORE snapshot afterwards works.
      */
     @Test
-    void theRestorersOwnSideInAnotherCurrencyBlocksAnAmountChange() throws IOException {
+    void theRestorersOwnSideInAnotherCurrencyGoesToPaidLaterOnAnAmountChange() throws IOException {
+        long usd = dollars(alice);
+        JsonNode mums = mumsDollarRecord(usd);
+        long id = mums.get("id").asLong();
+        long snapshot = snapshot(alice, "Dollars");
+        edit(alice, mums, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(bob);
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(blockers(preview)).isEmpty();
+        assertThat(preview.get("restorable").asBoolean()).isTrue();
+        assertThat(preview.get("ownPaymentLater").asInt()).isEqualTo(1);
+        assertThat(preview.get("ownPaymentLaterNote").asText())
+                .isEqualTo("the payment goes to 'paid later'; choose the account again");
+        JsonNode result = ok(restoreAt(alice, snapshot, preview.get("revision").asLong()));
+
+        assertThat(counts(result)).isEqualTo(expected("RESTORED", 1));
+        assertThat(result.get("ownPaymentLater").asInt()).isEqualTo(1);
+        assertThat(result.get("ownPaymentLaterText").asText())
+                .isEqualTo("1 of your payments moved to 'Payments without a specified account': place it");
+        assertThat(count("SELECT count(*) FROM posting WHERE account_id = ?", usd)).isZero();
+        assertThat(paidLaterLines(jdbc, alice)).containsExactly("EUR -30.00");
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("yourPayment").get("later").asBoolean()).isTrue();
+        long run = result.get("runId").asLong();
+        assertThat(runPaidLater(run, mum)).isEqualTo("[" + id + "]");
+        assertThat(runPaidLater(run, dad)).isEqualTo("null");
+        // D-1518 (reverses D-1516): the event every member sees doesn't reveal her count; Dad's view of it is the
+        // same as after the restore above that moves nothing to "paid later".
+        JsonNode event = restoreEvent();
+        assertThat(event.has("restorerPaymentLater")).isFalse();
+        assertThat(event.get("text").asText()).isEqualTo("Restored \"Dollars\": 1 record changed");
+        assertThat(dadsViewOfTheRestore(result)).isEqualTo(expectedRestoreEvent("Dollars", result, 1));
+        assertThat(paidLater(alice)).isZero();
+        assertThat(paidLater(bob)).isZero();
+        accept(bob);
+        assertThat(unbalanced(alice)).isEmpty();
+        assertThat(unbalanced(bob)).isEmpty();
+        everyLedgerIsWhole();
+
+        // The BEFORE_RESTORE snapshot: her side is on "paid later" in the record's currency now, so it follows the
+        // amount there and nothing more goes to "paid later".
+        JsonNode undo = restore(alice, result.get("beforeSnapshotId").asLong());
+        assertThat(counts(undo)).isEqualTo(expected("RESTORED", 1));
+        assertThat(undo.has("ownPaymentLater")).isFalse();
+        assertThat(paidLaterLines(jdbc, alice)).containsExactly("EUR -40.00");
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("amount").asText()).isEqualTo("40.00");
+        assertThat(paidLater(alice)).isZero();
+        accept(bob);
+        assertThat(unbalanced(alice)).isEmpty();
+        everyLedgerIsWhole();
+    }
+
+    /**
+     * D-1514's filter where the restorer isn't caught up past her own run: the natural flow leaves her accepted at her
+     * run's revision (her own restore needs no Accept of hers), so this sets her member's accepted_revision below her run
+     * in SQL, as a partner's change she hasn't accepted would leave her. The run names her record under her own id
+     * (D-1513), and still her pending summary has no paidLater; without the actor filter it would count 1.
+     */
+    @Test
+    void theRestorersOwnPaidLaterStaysOutOfHerSummaryWhileSheIsBehindHerRun() throws IOException {
+        long usd = dollars(alice);
+        JsonNode mums = mumsDollarRecord(usd);
+        long id = mums.get("id").asLong();
+        long snapshot = snapshot(alice, "Dollars");
+        edit(alice, mums, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(bob);
+        JsonNode result = restore(alice, snapshot);
+        long run = result.get("runId").asLong();
+        assertThat(runPaidLater(run, mum)).isEqualTo("[" + id + "]");
+
+        // Forced: Mum behind her own run (accepted_revision below the run's revision).
+        jdbc.sql("UPDATE ledger_member SET accepted_revision = ? WHERE id = ?")
+                .param(result.get("revision").asLong() - 1).param(mum).update();
+
+        JsonNode summary = ok(get(alice, uri + "/pending"));
+        assertThat(summary.has("paidLater")).isFalse();
+        assertThat(summary.has("paidLaterText")).isFalse();
+    }
+
+    /**
+     * A restore of Dad's after Mum's (HIST-5e, D-1514): her own record ids in Mum's run never count in her pending
+     * summary, nor in Dad's, whose restore writes the record again.
+     */
+    @Test
+    void theRestorersOwnPaidLaterNeverCountsInHerSummaryAfterAnotherRestore() throws IOException {
         long usd = dollars(alice);
         JsonNode mums = mumsDollarRecord(usd);
         long snapshot = snapshot(alice, "Dollars");
         edit(alice, mums, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
         accept(bob);
-        List<Long> before = footprint();
-
-        JsonNode preview = preview(alice, snapshot);
-        assertThat(blockers(preview)).singleElement().asString().startsWith("FAMILY_INVALID_TARGET FAMILY_RECORD ")
-                .endsWith("your side is in USD and the expense in EUR: name the amount that went from the account");
-        assertThat(restoreAt(alice, snapshot, preview.get("revision").asLong()))
-                .hasStatus(HttpStatus.UNPROCESSABLE_ENTITY);
-        assertThat(footprint()).isEqualTo(before);
+        long before = restore(alice, snapshot).get("beforeSnapshotId").asLong();
+        accept(bob);
+        JsonNode dads = restore(bob, before);
+        assertThat(dads.has("ownPaymentLater")).isFalse();
+        assertThat(paidLater(alice)).isZero();
+        assertThat(paidLater(bob)).isZero();
+        accept(alice);
         assertThat(unbalanced(alice)).isEmpty();
+        everyLedgerIsWhole();
     }
 
     @Test

@@ -132,9 +132,10 @@ public class FamilyRestorePlanner {
      * @param categories the family categories after the plan that the personal part checks its entries against: the
      *        content of each RESTORED or RETURNED one, and null for each one the plan removes
      * @param paidLater by member id, the records the plan writes whose payment of that member goes to his "Payments
-     *        without a specified account" (D-1312, D-1493), the restorer included; internal only: the restorer's answer
-     *        holds only his own count (D-1495, D-1501), and the restore stores the other members' record ids for
-     *        their pending summary and notification (D-1496, D-1498, D-1500)
+     *        without a specified account" (D-1312, D-1493, D-1512), the restorer included; internal only: the restorer's answer
+     *        holds only his own count (D-1495, D-1501), and the restore stores every member's record ids, for
+     *        the others' pending summary and notification (D-1496, D-1498, D-1500) and as the record of the
+     *        restorer's own (D-1513, D-1514)
      */
     public record Plan(BudgetPreview preview, Map<Long, Map<String, Object>> categories,
             Map<RecordType, Map<Long, Change>> changes, int pending, Map<Long, Map<String, BigDecimal>> ownDeltas,
@@ -441,6 +442,13 @@ public class FamilyRestorePlanner {
                     me, own != null && !own.systemOwned() && ownSide(own, live.row())
                             ? own.accountId() : null, own == null ? null : own.accountDefault(), goesLater);
             checkedOf.put(id, checked);
+            if (checked.ownLater()) {
+                // D-1499 = B, D-1512: the restorer's own side in another currency, whose amount the restore moves,
+                // goes to her "paid later" in the write itself (Payment.Restored with later), for her to place.
+                later.put(id, true);
+                paymentLater++;
+                paidLater.computeIfAbsent(me, k -> new TreeSet<>()).add(id);
+            }
             for (Violation violation : checked.violations()) {
                 blocker(blockers, seen, id, violation, members, categoryId, category);
             }
@@ -806,7 +814,7 @@ public class FamilyRestorePlanner {
     }
 
     /** One blocker per record, code and member (D-1356), from a rule's violation. */
-    private static void blocker(List<Blocker> blockers, Set<String> seen, long id, Violation violation,
+    static void blocker(List<Blocker> blockers, Set<String> seen, long id, Violation violation,
             Map<Long, Member> members, Long categoryId, Map<String, Object> category) {
         Long memberId = violation.memberId();
         Member member = memberId == null ? null : members.get(memberId);

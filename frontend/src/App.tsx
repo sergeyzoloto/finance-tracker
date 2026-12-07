@@ -17,6 +17,7 @@ import NewFamily from './NewFamily'
 import { rememberPage } from './pageState'
 import Rates from './Rates'
 import Settings from './Settings'
+import Snapshots from './Snapshots'
 import { KnownLedgers } from './Acceptance'
 import Notifications from './Notifications'
 import { RefreshUnread, useUnreadCount } from './unread'
@@ -43,6 +44,8 @@ function Shell() {
   // family routes, and no request for family budgets otherwise.
   const familyOn = familyLedgersOn(me)
   const unread = useUnreadCount(familyOn)
+  // After a restore (SNAP-UI-1): what the shell keeps loaded loads again.
+  const refreshUnread = unread.refresh
   const families = useApi<FamilyLedger[]>(familyOn ? '/family-ledgers' : null)
   // The switcher's list right after joining or leaving, before it has loaded again: no placeholder for a budget just
   // joined, and none left behind for one just left (F6b).
@@ -76,6 +79,9 @@ function Shell() {
           <Route path="/categories" element={<Categories />} />
           <Route path="/rates" element={<Rates />} />
           <Route path="/activity" element={<Activity />} />
+          <Route path="/history" element={
+            <Snapshots families={familyOn ? families.data : null}
+              onRestored={() => { families.reload(); void reloadMe(); refreshUnread() }} />} />
           {familyOn && <Route path="/notifications" element={<Notifications />} />}
           <Route path="/import" element={<Moved to="/settings/import" />} />
           <Route path="/export" element={<Moved to="/settings/export" />} />

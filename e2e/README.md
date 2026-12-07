@@ -121,7 +121,7 @@ cd e2e && nvm use && npm run e2e:local
 
 Family acceptance (HIST-3) is off in the dev stack unless it is started with it: `FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`
 recreates the api container with `docker-compose.yml`'s `FAMILY_ACCEPTANCE_ENABLED` on (the shell's value, or `.env`'s);
-`./dev.sh` again, without it, puts it back off. Only `18-acceptance.spec.ts` needs it on: it skips itself while a
+`./dev.sh` again, without it, puts it back off. Only `18-acceptance.spec.ts` and the family test of `19-snapshots.spec.ts` need it on: they skip themselves while a
 budget's pending summary answers 404, and in production. The other specs (03, 04, 05, 07, 09 and the rest) are written
 for acceptance off and are not adapted for it (D-1166), so `npm run e2e:local` with acceptance on is for that one
 spec's result alone: read the other specs' failures there as the expected effect of the author rule. With acceptance

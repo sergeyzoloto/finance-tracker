@@ -2512,3 +2512,44 @@ returned record's on his "paid later" (D-1312).
   of her account; the write refuses it with 422 and nothing moves. A restore that moves no amount (date, comment)
   restores her record with her side kept in its currency. Part d tests both and changes neither; sending her side to
   her "paid later" as D-1493 does for another member's would be the owner's call.
+
+### 16.9 SNAP-UI-1 as built (2026-12-07): the History page
+
+The interface for book and family-budget snapshots (D-1460's separate page in the permanent navigation, as the task
+gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint changed.
+
+- D-1502 (Claude's) The page is `/history`, "History" in the main navigation after Rates. It has a section "My book" and,
+  with family budgets on, one per budget of `/family-ledgers` (the user's memberships), sorted by name. Each section's
+  page is in the URL (`page` for the book, `page-<ledgerId>` for a budget), 20 snapshots a page.
+- D-1503 (Claude's) The kinds read "Taken by hand" (MANUAL), "Before a restore" (BEFORE_RESTORE) and "Before an import"
+  (BEFORE_IMPORT); an unknown kind reads "Snapshot". A family snapshot's row says who took it ("Former member" when the
+  answer names nobody).
+- D-1504 (Claude's) A snapshot's time is shown in the user's saved time zone (`me.timeZone`) with the user's date
+  format (`snapshots.formatInZone`), not the browser's zone as `formatInstant` does.
+- D-1505 (Claude's) The restore runs inside the row: the preview (counts per outcome, every blocker in words, the
+  skipped budgets), "Continue" only when `restorable`, then a confirmation that says nothing is lost and a "Before a
+  restore" snapshot is taken first, and for a family budget that the other members will receive the changes to Accept.
+- D-1506 (Claude's) Blockers and refusals by code: FAMILY_PENDING_CHANGES offers Accept in place (and a link to the
+  budget, where its banner is) and previews again after it; FAMILY_ACCEPTANCE_OFF says a family restore is not
+  available yet; FAMILY_MEMBER_NOT_ACTIVE and 404 have their own sentences; any other blocker shows the server's message
+  as a sentence. A 422 of the write lists its `violations` (the `ApiError` keeps no blocker codes).
+- D-1507 (Claude's) RESTORE_STALE on the write previews again at once, says the data changed and nothing was restored,
+  and returns to the confirmation when the new preview is restorable (else to the preview); the user presses Restore
+  again.
+- D-1508 (Claude's, corrected by D-1511) The "paid later" line shows when the count is above 0, in the preview, the
+  confirmation and, frozen at the confirmed preview's count, with the outcome after the restore. For a family snapshot
+  it is `ownPaymentLater`: "n of your payments will move to 'Payments without a specified account' — place them after
+  the restore". It links to the entries of the account `UNSPECIFIED_PAYMENTS` over all time, or to Accounts while that
+  account doesn't exist yet.
+- D-1509 (Claude's) After a restore every section of the page reloads its list (a book restore can write family
+  budgets), and the shell reloads the family budgets, `/api/me` and the unread count. There is no other cache: every
+  other page loads its data when opened.
+- D-1510 (Claude's) Taking a snapshot sends the trimmed name, or no body for a blank one (the server names it by the
+  date and time), says "Snapshot “name” taken." and shows the first page.
+- D-1511 (manager) A book snapshot's preview has no count of the restorer's own payments: its budgets' `paymentLater`
+  counts other members' payments too. The page sums it and says it neutrally: "n payments in your family budgets will
+  move to 'Payments without a specified account' — place them after the restore", with the same link.
+- Review fixes: the preview is asked when the restore opens, keyed on the scope's kind, budget and snapshot id, never
+  on a re-render of the page; the outcome shows with the section and the flow closes; one reload of the section after a
+  restore; an Accept, in the preview or after a refused write, previews again; a book preview names each family budget
+  with changes waiting and offers its Accept and link; Continue and Restore are disabled while a request runs.

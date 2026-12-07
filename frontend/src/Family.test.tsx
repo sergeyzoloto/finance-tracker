@@ -75,7 +75,7 @@ describe('with the switch off', () => {
     // Row 2 holds the pages only (D-498).
     const menu = mainMenu()
     expect(within(menu).getAllByRole('link').map((a) => a.textContent))
-      .toEqual(['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates'])
+      .toEqual(['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates', 'History'])
     expect(menu.querySelector('.nav-divider')).toBeNull()
     expect(screen.queryByText(/family budget/i)).toBeNull()
     expect(calls.filter((c) => c.url.includes('family'))).toEqual([])

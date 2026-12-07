@@ -21,7 +21,7 @@ export function menuBudgets(): string[] {
 }
 
 /** Row 2's pages, before any family budget. */
-export const PAGES = ['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates']
+export const PAGES = ['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates', 'History']
 
 /** The links of row 2 marked as the current page. */
 export const currentLinks = (panel: HTMLElement = mainMenu()) =>

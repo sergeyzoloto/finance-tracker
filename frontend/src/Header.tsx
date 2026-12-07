@@ -97,6 +97,7 @@ function MainNav({ families }: { families: FamilyLedger[] | undefined | null }) 
       <NavLink to={to('/accounts')}>Accounts</NavLink>
       <NavLink to={to('/categories')}>Categories</NavLink>
       <NavLink to={to('/rates')}>Rates</NavLink>
+      <NavLink to={to('/history')}>History</NavLink>
       {families !== null && (
         <>
           <span className="nav-divider" aria-hidden="true" />

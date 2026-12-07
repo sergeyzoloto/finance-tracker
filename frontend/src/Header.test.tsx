@@ -56,7 +56,7 @@ describe('the header’s two rows (D-498)', () => {
     expect(mainMenu()).toBe(rows[1])
     await waitFor(() => expect(within(mainMenu()).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]))
       .toEqual([['Dashboard', '/'], ['Entries', '/entries'], ['Accounts', '/accounts'], ['Categories', '/categories'],
-        ['Rates', '/rates'], ['Allotment', '/family/8'], ['Home', '/family/7'], ['New family budget', '/family/new']]))
+        ['Rates', '/rates'], ['History', '/history'], ['Allotment', '/family/8'], ['Home', '/family/7'], ['New family budget', '/family/new']]))
     // "My finances" and "← My finances" went (D-498, D-503).
     expect(within(header()).queryByText(/My finances/)).toBeNull()
   })
@@ -68,7 +68,7 @@ describe('the header’s two rows (D-498)', () => {
     const links = within(mainMenu()).getAllByRole('link')
     const divider = mainMenu().querySelector('.nav-divider')!
     expect(divider.getAttribute('aria-hidden')).toBe('true')
-    expect(divider.previousElementSibling?.textContent).toBe('Rates')
+    expect(divider.previousElementSibling?.textContent).toBe('History')
     expect(divider.nextElementSibling?.textContent).toBe('Allotment')
     for (const link of links.slice(PAGES.length, -1)) {
       // The icon is decorative: the link's name is the budget's.

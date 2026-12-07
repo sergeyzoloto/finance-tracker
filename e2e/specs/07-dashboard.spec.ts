@@ -713,7 +713,7 @@ async function expectHeaderMenus({ page }: Session, family: boolean) {
   await page.goto('/')
   const header = page.locator('header')
   const nav = await mainMenu(page)
-  const pages = ['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates']
+  const pages = ['Dashboard', 'Entries', 'Accounts', 'Categories', 'Rates', 'History']
   await expect(nav.getByRole('link')).toHaveText(family
     ? [...pages, 'Demo household', 'New family budget'] : pages)
   await expect(nav.locator('a[aria-current="page"]')).toHaveText(['Dashboard'])

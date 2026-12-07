@@ -3,6 +3,29 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-07 · SNAP-UI-1: the History page, book and family-budget snapshots (D-1502 to D-1511)
+
+Committed as `feat(history-ui): the History page, book and family-budget snapshots with preview and restore (SNAP-UI-1, D-1502–D-1511)`, the commit that adds this entry.
+
+**Changes**
+- New page `/history` ("History" in the main navigation after Rates, D-1460): "My book", then one section per family budget, each with its snapshot list (kind labels, D-1503; who took a family snapshot), "Take snapshot" with an optional name (D-1510) and paging (D-1502, 20 a page, page in the URL).
+- "Restore…" inline under the row (D-1505): preview with counts and blockers in plain English, then the confirmation, then the restore. The refusals are shown as D-1506 says; FAMILY_PENDING_CHANGES offers Accept in place. RESTORE_STALE re-runs the preview and asks again (D-1507). The "paid later" line with a link to `UNSPECIFIED_PAYMENTS`'s entries appears in the preview and after the restore (D-1508). After a restore every list reloads, and so do the budgets, `/api/me` and the unread count (D-1509). Times use the saved time zone and date format (D-1504).
+- New `frontend/src/snapshots.ts`, `Snapshots.tsx`, `Snapshots.test.tsx`, `e2e/specs/19-snapshots.spec.ts`; the nav list is updated in `Header.tsx` and its tests and in spec 07; ADR 0006 16.9, `frontend-map.md`, `test-catalog.md` and the e2e README are updated. No backend change.
+
+**Verified**
+- `cd frontend && npm test`: exit 0, `Test Files 70 passed (70)`, `Tests 943 passed (943)`, 27 s; `npm run build` exit 0.
+- Strict review: round 1 REJECTED (a preview sent again on every re-render; the book's "paid later" count named the partner's payments "yours"; a book preview's pending-changes blocker had no Accept), round 2 REJECTED (spec 19 still read the old success place; the draft of this entry had cut the HIST-5d heading, restored byte for byte), round 3 APPROVED.
+- `cd e2e && npm run e2e:local` (acceptance off): exit 0, 46 passed, 10 skipped, 0 failed, Result PASSED, 757 s; spec 19's book test passed at both widths, its family test skipped as designed.
+- `npm run e2e:local` with `FAMILY_ACCEPTANCE_ENABLED=true`: exit 1, 36 passed, 14 failed, 6 skipped, 727 s. Specs 18 and 19 (book and family, the partner's banner and Accept) passed at 1280 px. At 375 px both family tests stopped at D-29's invite limit (429, the third run within an hour). The other failures are the author rule's expected effect (e2e README).
+- `npm run test:guards`: exit 1, tests 39, pass 38, fail 1 ("everything as expected": `/api/me` reports another e-mail for fake-b). The same failure on unchanged HEAD in a scratch worktree, so it is not this task's.
+- `scripts/check-forbidden-names.sh`: exit 0.
+
+**Open**
+- The family test at 375 px with acceptance on is still to be run, after the invite limit resets.
+- The guards' failure above was there before this task.
+- Not automated: the "paid later" line in a real restore (Vitest covers it) and the 375 px look of the restore steps.
+- The owner can correct D-1502 to D-1511 (developer's, ADR 0006 16.9; D-1511 manager's: a book preview says "n payments in your family budgets" because the backend has no own count for it). "Design C" was found nowhere; the layout follows the existing pages. Not pushed.
+
 ## 2026-12-06 · HIST-5d: HIST-5c follow-ups, preview privacy and the partner's "paid later" summary (D-1495 to D-1501)
 
 Committed as `feat(history): restore previews reveal no other member's account, the partner's "paid later" summary, HIST-5c follow-ups (HIST-5d, D-1495–D-1501)`, the commit that adds this entry.

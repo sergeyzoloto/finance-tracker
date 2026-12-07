@@ -768,6 +768,78 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         everyLedgerIsWhole();
     }
 
+    /** Mum's settlement to Dad of 20 EUR, her side paid from `account` (with `accountAmount`, or none), all caught up. */
+    private JsonNode mumsSettlement(long account, String accountAmount) throws IOException {
+        accept(alice);
+        JsonNode settlement = created(post(alice, uri + "/settlements", """
+                {"date": "2026-09-12", "amount": "20", "payerMemberId": %d, "payeeMemberId": %d,
+                 "paymentAccountId": %d%s}""".formatted(mum, dad, account,
+                accountAmount == null ? "" : ", \"accountAmount\": \"" + accountAmount + "\"")));
+        AcceptingMode.everybodyAccepts(this, family);
+        return settlement;
+    }
+
+    /**
+     * A restore touching a settlement side (HIST-5e, D-1512): Mum recorded a settlement to Dad from her dollar account;
+     * the restore moves its amount back, so her side goes to her own "Payments without a specified account" in the
+     * settlement's currency, counted in the answer for her alone; Dad's receiving side, never placed, follows at his
+     * Accept, and every book balances.
+     */
+    @Test
+    void theRestorersOwnSettlementSideInAnotherCurrencyGoesToPaidLater() throws IOException {
+        long usd = dollars(alice);
+        JsonNode settlement = mumsSettlement(usd, "22.00");
+        long id = settlement.get("id").asLong();
+        long snapshot = snapshot(alice, "Settled");
+        edit(alice, settlement, "{\"amount\": \"25\", \"accountAmount\": \"27.50\"}");
+        accept(bob);
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(blockers(preview)).isEmpty();
+        assertThat(preview.get("ownPaymentLater").asInt()).isEqualTo(1);
+        JsonNode result = ok(restoreAt(alice, snapshot, preview.get("revision").asLong()));
+
+        assertThat(counts(result)).isEqualTo(expected("RESTORED", 1));
+        assertThat(result.get("ownPaymentLater").asInt()).isEqualTo(1);
+        assertThat(result.get("ownPaymentLaterText").asText())
+                .isEqualTo("1 of your payments moved to 'Payments without a specified account': place it");
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("amount").asText()).isEqualTo("20.00");
+        assertThat(count("SELECT count(*) FROM posting WHERE account_id = ?", usd)).isZero();
+        assertThat(paidLaterLines(jdbc, alice)).containsExactly("EUR -20.00");
+        assertThat(runPaidLater(result.get("runId").asLong(), mum)).isEqualTo("[" + id + "]");
+        assertThat(paidLater(alice)).isZero();
+        assertThat(paidLater(bob)).isZero();
+        assertThat(pending(bob)).isEqualTo(1);
+        accept(bob);
+        assertThat(unbalanced(alice)).isEmpty();
+        assertThat(unbalanced(bob)).isEmpty();
+        everyLedgerIsWhole();
+    }
+
+    /**
+     * D-1487's limit on a settlement: once Dad put his receiving side of Mum's settlement on an account of his, a
+     * restore that would move its amount is refused with FAMILY_SIDE_PLACED, and nothing moves.
+     */
+    @Test
+    void aSettlementSideThePartnerPlacedBlocksARestoreOfItsAmount() throws IOException {
+        JsonNode settlement = mumsSettlement(accountId(alice, "CASH"), null);
+        long id = settlement.get("id").asLong();
+        long snapshot = snapshot(alice, "Settled");
+        edit(alice, settlement, "{\"amount\": \"25\"}");
+        edit(bob, settlement, "{\"paymentAccountId\": %d}".formatted(accountId(bob, "CASH")));
+        accept(alice);
+        List<Long> before = footprint();
+
+        JsonNode preview = preview(alice, snapshot);
+        assertThat(blockers(preview)).containsExactly("FAMILY_SIDE_PLACED FAMILY_RECORD " + id + ": Dad has put their "
+                + "side of family record " + id + " on an account of theirs; only they can change it");
+        assertThat(preview.get("restorable").asBoolean()).isFalse();
+        assertThat(restoreAt(alice, snapshot, preview.get("revision").asLong()))
+                .hasStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(footprint()).isEqualTo(before);
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("amount").asText()).isEqualTo("25.00");
+    }
+
     /**
      * D-1514's filter where the restorer isn't caught up past her own run: the natural flow leaves her accepted at her
      * run's revision (her own restore needs no Accept of hers), so this sets her member's accepted_revision below her run
@@ -793,6 +865,41 @@ class FamilySnapshotRestoreAcceptingApiTests extends FamilyApiTest {
         JsonNode summary = ok(get(alice, uri + "/pending"));
         assertThat(summary.has("paidLater")).isFalse();
         assertThat(summary.has("paidLaterText")).isFalse();
+    }
+
+    /**
+     * D-1514's filter in the notification lookup (`Notifications.page`): the restorer gets no notification of her own
+     * restore, so this copies Dad's FAMILY_RESTORED notification to her member row in SQL, at her run's revision. Her
+     * run names her record under her own id (D-1513), and still her copy reads exactly as Dad's, with no paid-later
+     * sentence; without the actor filter it would say "1 of your payments moved …".
+     */
+    @Test
+    void theRestorersOwnPaidLaterNeverReachesANotificationOfHerOwnRun() throws IOException {
+        long usd = dollars(alice);
+        JsonNode mums = mumsDollarRecord(usd);
+        long id = mums.get("id").asLong();
+        long snapshot = snapshot(alice, "Dollars");
+        edit(alice, mums, "{\"amount\": \"40\", \"accountAmount\": \"44.00\"}");
+        accept(bob);
+        JsonNode result = restore(alice, snapshot);
+        assertThat(runPaidLater(result.get("runId").asLong(), mum)).isEqualTo("[" + id + "]");
+        assertThat(restoredNotes(alice)).isEmpty();
+        List<JsonNode> dads = restoredNotes(bob);
+        assertThat(dads).hasSize(1);
+
+        // This test depends on the actor_member filter of the paid-later lookup in Notifications.page
+        // (Notifications.java:206, `rr.actor_member IS DISTINCT FROM n.recipient_member_id`); without it it fails.
+        // Forced: a copy of Dad's notification of her run, addressed to her.
+        jdbc.sql("""
+                INSERT INTO notification (ledger_id, recipient_member_id, kind, author_member_id, from_revision,
+                                          to_revision, changes_count)
+                SELECT ledger_id, ?, kind, author_member_id, from_revision, to_revision, changes_count
+                FROM notification WHERE id = ?""").param(mum).param(dads.get(0).get("id").asLong()).update();
+
+        List<JsonNode> hers = restoredNotes(alice);
+        assertThat(hers).hasSize(1);
+        assertThat(hers.get(0).get("text").asText()).isEqualTo(dads.get(0).get("text").asText())
+                .doesNotContain("your payments");
     }
 
     /**

@@ -3,6 +3,36 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-07 · ACC-E2E: the e2e suite and the guards pass with family acceptance off and on (D-1519 to D-1524)
+
+Committed as `test(e2e): the suite and the guards pass with family acceptance off and on (ACC-E2E, D-1519–D-1524)`, the commit that adds this entry.
+
+**Changes**
+- D-1519: the family specs (03, 04, 05-family-f8d, 07, 09, 16) learn the acceptance switch from a budget's `/pending` (200 or 404), not from an env variable. `catchUp` in `e2e/family-steps.ts` accepts the partner's pending changes through the banner in a separate page. This replaces D-1166's "not adapted". No spec is skipped.
+- Spec 19's family restore now pays a USD record from A's EUR account and changes its amount. The History page shows "1 of your payments moved … place it" and B's Activity line has no count (HIST-5e, D-1518). Spec 19 runs at 1280 and 375 px.
+- D-1520: `docker-compose.dev.yml` sets `APP_FAMILY_INVITES_PER_HOUR` to 1000 for the dev stack only. `InviteLimitConfigurationTests` proves that the production compose files leave D-29's limits in force.
+- D-1522: the guard "everything as expected" failed because an earlier run that was killed left a `/tmp/finance-e2e-*` folder behind. The fake-b e-mail text came from the next test's expected abort. The guard now asserts only that its own run leaves no new folder.
+- D-1521: new backend tests in `FamilySnapshotApiTests` and `FamilySnapshotRestoreAcceptingApiTests`:
+  - with acceptance off, a book restore still works while the family restore is refused (`FAMILY_ACCEPTANCE_OFF`);
+  - a settlement side in another currency goes to "paid later";
+  - a settlement side the partner already placed blocks the restore (`FAMILY_SIDE_PLACED`);
+  - D-1514's filter in `Notifications.page`; this test fails without the filter, which was checked.
+- D-1524 (review round 1): `acceptanceOn` decides on or off once per spec, right after the budget is created. When acceptance is on, `catchUp` requires `/pending` to answer 200. Specs 18 and 19 use these helpers. `InviteLimitConfigurationTests` finds the repository root by walking up, and also checks that production's api service has no `env_file`. The Maven-in-Docker command in `docs/claude/importer-and-testing.md` now mounts the repository root.
+- D-1523: the production e2e run needs no acceptance setting. `deploy/RUNBOOK.md` step 3 and the e2e README say how it finds the switch. The deploy scripts are unchanged. The README no longer lists "expected failures with acceptance on". ADR 0006 16.11 and `test-catalog.md` are updated. The RUNBOOK's "Family acceptance (HIST-3)" section now says a member accepts in the app (the banner, the notification's Accept, the History page), not only through the API.
+
+**Verified**
+- `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1` (quick tier, after the review fixes): exit 0, `Tests run: 1184, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 555 s. The first round gave the same result in 558 s.
+- `cd frontend && npm test`: exit 0, `Test Files 70 passed (70)`, `Tests 946 passed (946)`.
+- `cd e2e && npm run e2e:local` with acceptance off, twice in a row, after the fixes: exit 0 both times, 46 passed, 10 skipped, Result PASSED, 751 s and 754 s.
+- The same with `FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`, twice in a row, after the fixes: exit 0 both times, 50 passed, 6 skipped (spec 15, apex, runs only in production), Result PASSED, 902 s and 927 s.
+- Earlier, in the first round: the first run with acceptance on gave exit 1, with 2 failures in spec 01 (a 502 on `/api/me` while the restarted api container was still starting). The two runs after it gave exit 0.
+- `npm run test:guards`, run alone after the e2e runs: exit 0, tests 39, pass 39, fail 0.
+- `bash deploy/tests/runbook-test.sh`: exit 0. RUNBOOK.md is 293,493 bytes, under the 350,000 limit. It was run again after the HIST-3 section edit: exit 0, "runbook-test: all passed".
+- Strict review: REJECTED in round 1 (blocker: the Docker-only Maven run); APPROVED in round 2.
+
+**Open**
+- A stale `/tmp/finance-e2e-Wta0Sy` folder from an earlier killed run is still there.
+
 ## 2026-12-07 · HIST-5e: the restorer's own foreign-currency payment goes to "paid later" (D-1499 = B, D-1512 to D-1518)
 
 Committed as `feat(history): the restorer's own foreign-currency payment goes to "paid later" (HIST-5e, D-1499 = B, D-1512–D-1518)`, the commit that adds this entry.

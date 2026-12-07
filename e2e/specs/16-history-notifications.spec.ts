@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { deleteAllMyData, expect, expectReloadAfterLeaving, shot, test, userMenu } from '../fixtures.ts'
-import { createTheBudget, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
+import { acceptanceOn, catchUp, createTheBudget, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
 
 // HIST-2 part 2's check with two accounts (D-1144), the family budget switched on:
 // 1. A creates "HIST-2 check" and invites B, who joins; A records a family expense with a comment, and B reads and
@@ -30,6 +30,7 @@ test('history, activity and notifications', async ({ as, family, target, watch }
 
   // 1. The budget, the invite, B joining, A's record, B's notifications read.
   const ledgerId = await createTheBudget(a, BUDGET, 'hist2')
+  const accepting = await acceptanceOn(a, ledgerId)
   const link = await inviteSomeoneNew(a, 'hist2')
   await joinThroughTheLink(b, link, BUDGET, ledgerId, nameB, 'hist2')
   const budget = `/family/${ledgerId}`
@@ -44,6 +45,9 @@ test('history, activity and notifications', async ({ as, family, target, watch }
   await expect(a.page.getByRole('heading', { name: /^Groceries, / })).toBeVisible()
   const record = new URL(a.page.url()).pathname
 
+  // With family acceptance on (HIST-3), B's books hold B's share (and the dashboard its figures) once B accepts A's
+  // record (D-1519); off, nothing to do.
+  await catchUp(b, ledgerId, accepting)
   await b.page.goto('/notifications')
   const markAll = b.page.getByRole('button', { name: 'Mark all as read' })
   await expect(b.page.getByText('No notifications yet.').or(markAll)).toBeVisible()

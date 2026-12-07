@@ -1675,6 +1675,12 @@ summary it ends with, from `===== E2E summary =====` to the password search's li
 only what the stage's checklist names as not automated, each with its reason; nothing else. Finish them before
 step 4.
 
+Family acceptance (HIST-3) needs no setting of its own (D-1523): the run finds it out from the app, as the pages do, by
+asking each budget it creates for its pending summary (`GET /api/family-ledgers/<id>/pending`: 200 on, 404 off), and
+where it is on the family specs accept the other account's changes before the next one (`catchUp` in
+`e2e/family-steps.ts`). The same command passes with acceptance off and on, so `deploy/deploy.sh acceptance on|off`
+changes nothing in it. The acceptance spec and the snapshots spec never run in production (D-1149).
+
 **4. On the server: finish**, only after the suite and the checks by hand the checklist names. Answer both questions
 (the browser checks, the smoke test) `yes` only if the summary says `Result: PASSED`: every spec passed, both
 accounts' cleanup `deleted`, and the password search 0 hits; otherwise `no`. Paste the block alone, then type the
@@ -2013,8 +2019,9 @@ way the app keeps the counters (`ledger_member.accepted_revision`, `family_recor
 `family_entry_link.posted_revision`, V21): with acceptance off, a family change posts at once, as before, and every
 member's counter moves with the ledger's revision. With acceptance on, a family change posts to a member's own ledger
 only once that member accepts it, and a member with pending changes can't change a family record or commit a family
-import until they accept (409 `FAMILY_PENDING_CHANGES`). The acceptance screens come in HIST-3 part 5 (D-1174): until
-then a member accepts only through the API (`POST /api/family-ledgers/<id>/accept`), so acceptance stays off.
+import until they accept (409 `FAMILY_PENDING_CHANGES`). Since HIST-3 part 5 a member accepts in the app: the
+budget's banner "… change(s) by others is waiting for you" with Accept, the Accept button on the notification, and on
+the History page a restore's pending changes with Accept (the API, `POST /api/family-ledgers/<id>/accept`, stays).
 
 **The command.** `deploy/deploy.sh acceptance on|off` is the only way to change the line, modelled on
 [`switch`](#switch-the-family-budget-on-or-off): the lock, a terminal, the read-only role, health, HEAD the last good
@@ -2029,7 +2036,7 @@ itself; a failure after the change prints `deploy/deploy.sh acceptance off`.
   the attached links (`detached_at` null) not posted at their record's last revision, and the records pending for someone. `acceptance on` goes on
   only with all three 0 and with the family switch on (in `.env` and in the running api); with `m` or `l` above 0 it
   says to run the reconcile below. `acceptance off` goes on only with `p` 0: otherwise it prints the count and says
-  "accept first" (each member accepts through the API above until part 5), and it refuses too when the count can't be
+  "accept first" (each member accepts with the Accept button in the app), and it refuses too when the count can't be
   read (D-1177). Where `switch off` only warns (health, HEAD, images, unfinished run), `acceptance off` warns the same
   way (D-1175).
 - `verify` and `finish` print one more line, for information only: `Family acceptance: …` with the `.env` line and

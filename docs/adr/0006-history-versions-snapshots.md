@@ -2596,3 +2596,32 @@ gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint chan
   a book snapshot, "n payments in your family budgets moved to 'Payments without a specified account' — place them."
   (D-1511). The preview and the confirmation, before the restore, keep "will move … — place them after the restore".
   `paidLaterText(n, own, done)` in `snapshots.ts`.
+
+### 16.11 ACC-E2E: the e2e suite with acceptance on (2026-12-07)
+
+- D-1519 (Claude's) The family e2e specs pass with family acceptance off and on, detected from the app as the pages do
+  (a budget's `GET …/pending`: 200 on, 404 off), never from a variable. `e2e/family-steps.ts`'s `catchUp(session,
+  ledgerId)` accepts the waiting changes through the budget banner's Accept in a page of its own (the spec's page keeps
+  its state, as F7's settlement lock needs) before a member's next change and before he reads his own books
+  (Entries, dashboard, export, integrity); off, or with nothing waiting, it does nothing. D-1166's "not adapted" ends.
+- D-1520 (Claude's) D-29's hourly invite limit is raised to 1,000 for the dev stack only, by
+  `APP_FAMILY_INVITES_PER_HOUR` in `docker-compose.dev.yml` (which only `./dev.sh` uses); the per-minute limit and the
+  31 s between joins stay. `InviteLimitConfigurationTests` checks the api's defaults (10, 50) and that neither
+  production's nor the base compose file sets the limit.
+- D-1521 (Claude's) The HIST-5e review's test leftovers: a book restore working while the family restore is refused
+  with acceptance off; a restore touching a settlement side (the restorer's own side in another currency to "paid
+  later"; the partner's placed side blocking); D-1514's filter in `Notifications.page`, proven by a test that fails
+  without it.
+- D-1522 (Claude's) `e2e/lib/guards-run.test.ts`'s "everything as expected" asserted that no `finance-e2e-*` session
+  folder exists in the temporary folder at all, so a folder left by an earlier, killed run failed it. It now asserts
+  that the run leaves no new one. The "/api/me reports another e-mail for fake-b" text in its output is the next test's
+  own, expected, abort.
+- D-1523 (Claude's) The production run (`e2e:prod`) needs no setting for acceptance: the same detection, the same
+  command with acceptance on or off; documented in `deploy/RUNBOOK.md` (step 3 of a deploy) and `e2e/README.md`.
+- D-1524 (Claude's, after the review) `InviteLimitConfigurationTests` finds the repository's root by walking up to the
+  folder that holds `deploy/app/docker-compose.yml` and fails with the cause when none does (never skipped); the
+  documented Maven-in-Docker run mounts the repository root (`-v "$PWD:/repo" -w /repo/backend`). It also checks that
+  production's api service has no `env_file` and that `docker-compose.local.yml` sets no limit. The e2e specs decide
+  acceptance once, with `acceptanceOn` right after the budget is created, and pass it to `catchUp`, which with it on
+  requires the pending summary to answer 200 (18 and 19 use `acceptanceOn` too; 19's two preparatory Accepts are
+  `catchUp`, the restore's banner stays under test).

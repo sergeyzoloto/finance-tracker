@@ -1,5 +1,5 @@
 import { dateFormatOf, expectDate, fillDate, inPattern, shownDay } from '../dates.ts'
-import { createTheBudget, inviteSomeoneNew, joinThroughTheLink } from '../family-steps.ts'
+import { acceptanceOn, catchUp, createTheBudget, inviteSomeoneNew, joinThroughTheLink } from '../family-steps.ts'
 import type { Locator } from '@playwright/test'
 import {
   deleteAllMyData, expect, loadDemoData, mainMenu, openSettings, shot, test, today, userMenu, wholeNumber, type Session, type Watch,
@@ -120,6 +120,7 @@ test('dashboard', async ({ as, family, target, watch }) => {
     const b = await as('B')
     await deleteAllMyData(b)
     const ledgerId = await createTheBudget(a, BUDGET, 'dashboard')
+    const accepting = await acceptanceOn(a, ledgerId)
     const link = await inviteSomeoneNew(a, 'dashboard')
     await joinThroughTheLink(b, link, BUDGET, ledgerId, target.roles.B.name, 'dashboard')
     await page.goto(`/family/${ledgerId}/expenses/new`)
@@ -138,6 +139,8 @@ test('dashboard', async ({ as, family, target, watch }) => {
     await expect(page.getByRole('link', { name: 'Whole family budget →' }))
       .toHaveAttribute('href', new RegExp(`^/family/${ledgerId}/report\\?from=`))
     await shot(page, 'dashboard-02-family-mine')
+    // With family acceptance on (HIST-3), B's books hold A's record once B accepts it (D-1519); off, nothing to do.
+    await catchUp(b, ledgerId, accepting)
     await expectScope(b, BUDGET, '15.00', true, 'Others’ records')
     await expectScope(b, BUDGET, '15.00', false, 'My records')
     await expectScope(b, 'Personal', '15.00', false)

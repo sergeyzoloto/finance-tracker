@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { deleteAllMyData, expect, expectReloadAfterLeaving, shot, test, unfoldSummary, wholeNumber } from '../fixtures.ts'
-import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
+import { acceptanceOn, catchUp, createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
 
 // UX-9's check with two accounts (D-477 to D-482), the family budget switched on:
 // 1. A creates "UX-9 check" and invites B, who joins.
@@ -36,6 +36,7 @@ test('payees a member chooses to show', async ({ as, family, target, watch }) =>
 
   // 1. The budget, the invite, B joining.
   const ledgerId = await createTheBudget(a, BUDGET, 'ux9')
+  const accepting = await acceptanceOn(a, ledgerId)
   const link = await inviteSomeoneNew(a, 'ux9')
   await joinThroughTheLink(b, link, BUDGET, ledgerId, target.roles.B.name, 'ux9')
   const budget = `/family/${ledgerId}`
@@ -58,6 +59,8 @@ test('payees a member chooses to show', async ({ as, family, target, watch }) =>
   await expect(a.page.getByRole('heading', { name: /^Groceries, / })).toBeVisible()
   await expect(fact(a.page, 'Payee')).toContainText('Only you see it.')
   const record = new URL(a.page.url()).pathname
+  // With family acceptance on (HIST-3), B's Entries hold B's share once B accepts A's record (D-1519); off, nothing to do.
+  await catchUp(b, ledgerId, accepting)
   await bSees(b.page, budget, record, null)
 
   // 3. Switched on after the confirmation: B sees the payee in both places.

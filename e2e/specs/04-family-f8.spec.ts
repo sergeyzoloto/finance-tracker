@@ -1,6 +1,8 @@
 import { deleteAllMyData, expect, expectIntegrity, expectReloadAfterLeaving, shot, test, today, wholeNumber, type Session } from '../fixtures.ts'
 import { expectExport, familyRows } from '../export-steps.ts'
-import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share } from '../family-steps.ts'
+import {
+  acceptanceOn, catchUp, createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share,
+} from '../family-steps.ts'
 
 // F8's check with two accounts (D-45 to D-47, D-49, D-87 to D-89), every record dated today:
 // 1. A creates "F8 check" in EUR with equal shares and invites B, who joins.
@@ -19,6 +21,8 @@ import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, mon
 // 7. Settle up per currency (D-46): B pays A €45.00 and RUB 1,500.00, A pays B $20.00, all "Specify later".
 // 8. Everyone settled in every currency; the integrity check passes for both.
 // 9. B leaves, then A, which deletes the budget (D-36); Delete all my data for both, which takes A's manual rate.
+// With family acceptance on (HIST-3), each member accepts the other's changes before his own records and settlements,
+// before the export and before the integrity check (catchUp, D-1519); with it off that does nothing.
 
 const BUDGET = 'F8 check'
 
@@ -33,17 +37,18 @@ test('family F8', async ({ as, family, target, watch }) => {
 
   // 1. The budget, the invite, B joining.
   const ledgerId = await createTheBudget(a, BUDGET, 'f8')
+  const accepting = await acceptanceOn(a, ledgerId)
   const link = await inviteSomeoneNew(a, 'f8')
   await joinThroughTheLink(b, link, BUDGET, ledgerId, nameB, 'f8')
   const budget = `/family/${ledgerId}`
 
   // 2. Records in euros, dollars and roubles.
-  await addExpense(a, budget, { amount: '90.00', currency: 'EUR', account: 'Current account' })
+  await addExpense(a, budget, accepting, { amount: '90.00', currency: 'EUR', account: 'Current account' })
   await expect(share(a.page, nameA)).toHaveText(money('45', 'EUR'))
-  await addExpense(b, budget, { amount: '40.00', currency: 'USD', account: 'Specify later' })
+  await addExpense(b, budget, accepting, { amount: '40.00', currency: 'USD', account: 'Specify later' })
   await expect(fact(b.page, 'Amount')).toHaveText(money('40', 'USD'))
   await expect(share(b.page, nameB)).toHaveText(money('20', 'USD'))
-  await addExpense(a, budget, { amount: '3000.00', currency: 'RUB', account: 'Current account', paid: '32.10' })
+  await addExpense(a, budget, accepting, { amount: '3000.00', currency: 'RUB', account: 'Current account', paid: '32.10' })
   await expect(fact(a.page, 'Amount')).toHaveText(money('3000', 'RUB'))
   await expect(share(a.page, nameB)).toHaveText(money('1500', 'RUB'))
   const roubles = new URL(a.page.url()).pathname
@@ -63,6 +68,8 @@ test('family F8', async ({ as, family, target, watch }) => {
   // records only as his share of them, in the check (D-239, D-242).
   const thisMonth = today().slice(0, 7)
   const monthEnd = new Date(Date.UTC(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)), 0)).toISOString().slice(0, 10)
+  await catchUp(a, ledgerId, accepting)
+  await catchUp(b, ledgerId, accepting)
   const filesOf = [await expectExport(a, { from: `${thisMonth}-01`, to: monthEnd }),
     await expectExport(b, { from: `${thisMonth}-01`, to: monthEnd })]
   const [ofA, ofB] = filesOf.map((file) => familyRows(file).map((row) => `${row[0]} ${row[4]} ${row[10]}`))
@@ -124,13 +131,15 @@ test('family F8', async ({ as, family, target, watch }) => {
   await shot(a.page, 'f8-08-report')
 
   // 7. Settle up in each currency (D-46).
-  await settleUp(b, budget, `You owe ${nameA} ${money('45', 'EUR')}`, 'EUR', '45.00')
-  await settleUp(b, budget, `You owe ${nameA} ${money('1500', 'RUB')}`, 'RUB', '1500.00')
-  await settleUp(a, budget, `You owe ${nameB} ${money('20', 'USD')}`, 'USD', '20.00')
+  await settleUp(b, budget, accepting, `You owe ${nameA} ${money('45', 'EUR')}`, 'EUR', '45.00')
+  await settleUp(b, budget, accepting, `You owe ${nameA} ${money('1500', 'RUB')}`, 'RUB', '1500.00')
+  await settleUp(a, budget, accepting, `You owe ${nameB} ${money('20', 'USD')}`, 'USD', '20.00')
 
   // 8. Settled, and nothing differs anywhere.
   await expectBalances(a, budget, ['You are settled.'])
   await expectBalances(b, budget, ['You are settled.'])
+  await catchUp(a, ledgerId, accepting)
+  await catchUp(b, ledgerId, accepting)
   await expectIntegrity(a)
   await expectIntegrity(b)
 
@@ -162,7 +171,9 @@ async function sharedRubRate({ context }: Session): Promise<boolean> {
  * A family expense of today in Groceries, in its own currency (D-45), paid from the account named or "Specify later";
  * `paid` is what went from an account whose currency is another than the record's (D-89).
  */
-async function addExpense({ page }: Session, budget: string, expense: { amount: string; currency: string; account: string; paid?: string }) {
+async function addExpense(session: Session, budget: string, accepting: boolean, expense: { amount: string; currency: string; account: string; paid?: string }) {
+  const { page } = session
+  await catchUp(session, budget.split('/').pop()!, accepting)
   await page.goto(`${budget}/expenses/new`)
   await expect(page.getByRole('heading', { name: 'Add an expense' })).toBeVisible()
   await page.getByLabel('Category').selectOption({ label: 'Groceries' })
@@ -190,7 +201,9 @@ async function expectBalances({ page }: Session, budget: string, sentences: stri
 }
 
 /** "Settle up" on the reader's debt in one currency, from "Specify later". */
-async function settleUp({ page }: Session, budget: string, debt: string, currency: string, amount: string) {
+async function settleUp(session: Session, budget: string, accepting: boolean, debt: string, currency: string, amount: string) {
+  const { page } = session
+  await catchUp(session, budget.split('/').pop()!, accepting)
   await page.goto(`${budget}/balances`)
   await page.getByRole('listitem').filter({ hasText: debt }).getByRole('link', { name: 'Settle up' }).click()
   await expect(page.getByRole('heading', { name: 'Record a settlement' })).toBeVisible()

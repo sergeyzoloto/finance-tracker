@@ -1,7 +1,9 @@
 import {
   deleteAllMyData, expect, expectIntegrity, expectReloadAfterLeaving, shot, test, today, type Session,
 } from '../fixtures.ts'
-import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share } from '../family-steps.ts'
+import {
+  acceptanceOn, catchUp, createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share,
+} from '../family-steps.ts'
 
 // F7's check with two accounts (D-51), A and B each in a browser context of their own, every record dated today and
 // the report read for the current month:
@@ -16,6 +18,8 @@ import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, mon
 //    again.
 // 6. Both settled in each currency, and the integrity check passes for both.
 // 7. B leaves, then A, whose confirmation says the budget will be deleted (D-36); Delete all my data for both.
+// With family acceptance on (HIST-3), each member accepts the other's changes before his next change and before the
+// integrity check (catchUp, D-1519); with it off that does nothing.
 
 const BUDGET = 'F7 check'
 
@@ -30,6 +34,7 @@ test('family F7', async ({ as, family, target, watch }) => {
 
   // 1. The budget, the invite, B joining.
   const ledgerId = await createTheBudget(a, BUDGET, 'f7')
+  const accepting = await acceptanceOn(a, ledgerId)
   const link = await inviteSomeoneNew(a, 'f7')
   expect(link.startsWith(`${target.app}/invite#`), 'the invite link points to the app').toBe(true)
   await joinThroughTheLink(b, link, BUDGET, ledgerId, nameB, 'f7')
@@ -39,6 +44,7 @@ test('family F7', async ({ as, family, target, watch }) => {
   await addExpense(a, budget, { amount: '100.00', account: 'Current account' })
   await expect(share(a.page, nameA)).toHaveText('€50.00')
   await expect(share(a.page, nameB)).toHaveText('€50.00')
+  await catchUp(b, ledgerId, accepting)
   await addExpense(b, budget, { amount: '54.00', currency: 'USD' })
   await expect(fact(b.page, 'Amount')).toHaveText('$54.00')
   await expect(share(b.page, nameA)).toHaveText('$27.00')
@@ -77,6 +83,7 @@ test('family F7', async ({ as, family, target, watch }) => {
   await expect(b.page.getByRole('heading', { name: /^Settlement, / })).toBeVisible()
   await expect(b.page.locator('p.sentence')).toHaveText(`You paid ${nameA} €80.00.`)
   const settlement = new URL(b.page.url()).pathname
+  await catchUp(a, ledgerId, accepting)
   await a.page.goto(`${budget}/balances`)
   await a.page.getByRole('listitem').filter({ hasText: `You owe ${nameB} $27.00` }).getByRole('link', { name: 'Settle up' }).click()
   await expect(a.page.getByLabel('Amount (USD)')).toHaveValue('27.00')
@@ -91,6 +98,8 @@ test('family F7', async ({ as, family, target, watch }) => {
     method: 'PATCH', path: new RegExp(`^/api/family-ledgers/${ledgerId}/records/\\d+\\?version=\\d+$`), status: 409,
     reason: "D-28: B changes the settlement's amount while A's part is on an account of A's",
   })
+  // B's page stays as it was read; only B's books catch up.
+  await catchUp(b, ledgerId, accepting)
   await b.page.getByLabel('Amount (EUR)').fill('75.00')
   await b.page.getByRole('button', { name: 'Save the changes' }).click()
   await expect(b.page.getByRole('alert').filter({ hasText: `${nameA} has put their side of this settlement on an account of theirs` }))
@@ -101,15 +110,19 @@ test('family F7', async ({ as, family, target, watch }) => {
   await expect(fact(b.page, 'Amount')).toHaveText('€80.00')
   await shot(b.page, 'f7-13-settlement-locked')
   await moveOwnSide(a, settlement, 'Specify later')
+  await catchUp(b, ledgerId, accepting)
   await b.page.reload()
   await saveSettlementAmount(b, '75.00')
   await saveSettlementAmount(b, '80.00')
   await expect(fact(b.page, 'Amount')).toHaveText('€80.00')
+  await catchUp(a, ledgerId, accepting)
   await moveOwnSide(a, settlement, 'Current account')
 
   // 6. Settled, and nothing differs anywhere.
   await expectBalances(a, budget, ['is settled'], ['You are settled.'])
   await expectBalances(b, budget, ['is settled'], ['You are settled.'])
+  await catchUp(a, ledgerId, accepting)
+  await catchUp(b, ledgerId, accepting)
   await expectIntegrity(a)
   await expectIntegrity(b)
 

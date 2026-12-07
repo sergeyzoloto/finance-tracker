@@ -53,7 +53,7 @@ export async function joinThroughTheLink({ page }: Session, link: string, budget
   // family spec (the dev build's StrictMode may look the invite up twice): say so rather than fail at the next step.
   if (await tooMany.isVisible()) {
     throw new Error(`B's invite requests hit D-29's limit (429: 10 a minute, 50 an hour per user, counted in the api's `
-      + "memory). Locally, more than about two runs in an hour do (six joins a run since F8d); restart the dev stack's "
+      + "memory). The dev stack allows 1,000 an hour (docker-compose.dev.yml); started otherwise, restart the dev stack's "
       + 'backend or wait. In production one run sends about 9.')
   }
   await expect(join).toBeVisible()
@@ -126,3 +126,39 @@ export const fact = (page: Page, term: string) => page.locator(`dl.facts dt:text
 /** An amount as the app formats it in en-US: "€45.00", "$20.00", "RUB 1,500.00" (with Intl's no-break space). */
 export const money = (amount: string, currency: string) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(amount))
+
+/**
+ * Family acceptance (HIST-3) as the app finds it out: a budget's pending summary answers 200 with acceptance on and 404
+ * (an unknown path) with it off. Never from an environment variable (D-1519).
+ */
+export async function acceptanceOn({ context }: Session, ledgerId: string): Promise<boolean> {
+  const answer = await context.request.get(`/api/family-ledgers/${ledgerId}/pending`)
+  expect([200, 404], 'the pending summary answers 200 (acceptance on) or 404 (off)').toContain(answer.status())
+  return answer.status() === 200
+}
+
+/**
+ * With acceptance on (`on`, from {@link acceptanceOn} once per spec, right after the budget is created), the member
+ * accepts the others' changes waiting for him with the budget banner's Accept, as 18-acceptance does, so that the author
+ * rule doesn't refuse his next change and his own books hold the others' records (D-1519). It opens the budget in a
+ * page of its own, so the page the spec holds keeps its state. With acceptance off it does nothing; on, the pending
+ * summary must answer 200. Answers how many changes were waiting.
+ */
+export async function catchUp(session: Session, ledgerId: string, on: boolean): Promise<number> {
+  if (!on) return 0
+  const answer = await session.context.request.get(`/api/family-ledgers/${ledgerId}/pending`)
+  expect(answer.status(), 'the pending summary with acceptance on').toBe(200)
+  const { count } = await answer.json() as { count: number }
+  if (count === 0) return 0
+  const page = await session.context.newPage()
+  try {
+    await page.goto(`/family/${ledgerId}`)
+    const banner = page.locator('.pending-banner')
+    await expect(banner).toBeVisible()
+    await banner.getByRole('button', { name: 'Accept' }).click()
+    await expect(banner).toHaveCount(0)
+  } finally {
+    await page.close()
+  }
+  return count
+}

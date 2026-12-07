@@ -1,5 +1,7 @@
 import { deleteAllMyData, expect, expectIntegrity, expectReloadAfterLeaving, shot, test, today, wholeNumber, type Session } from '../fixtures.ts'
-import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share } from '../family-steps.ts'
+import {
+  acceptanceOn, catchUp, createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, money, share,
+} from '../family-steps.ts'
 
 // F8d's check with two accounts (D-79 to D-81), every record dated today, in euros, equal shares:
 // 1. A creates "F8d check" and invites B, who joins.
@@ -13,6 +15,8 @@ import { createTheBudget, fact, inviteSomeoneNew, joinThroughTheLink, leave, mon
 // 5. Balances: B owes A €33.00, which both read in words; the report's Groceries total of the month is €66.00 (the
 //    expenses less the refund); the integrity check passes for both.
 // 6. B leaves, then A, which deletes the budget (D-36); Delete all my data for both.
+// With family acceptance on (HIST-3), B accepts A's records before the integrity check (catchUp, D-1519); with it off
+// that does nothing.
 
 const BUDGET = 'F8d check'
 
@@ -27,6 +31,7 @@ test('family F8d', async ({ as, family, target, watch }) => {
 
   // 1. The budget, the invite, B joining.
   const ledgerId = await createTheBudget(a, BUDGET, 'f8d')
+  const accepting = await acceptanceOn(a, ledgerId)
   const link = await inviteSomeoneNew(a, 'f8d')
   await joinThroughTheLink(b, link, BUDGET, ledgerId, nameB, 'f8d')
   const budget = `/family/${ledgerId}`
@@ -124,6 +129,7 @@ test('family F8d', async ({ as, family, target, watch }) => {
   await expect(a.page.locator('.report-month')).toHaveCount(1)
   await expect(a.page.locator('.report-month')).toContainText(`Expenses ${money('66', 'EUR')}`)
   await shot(a.page, 'f8d-11-report')
+  await catchUp(b, ledgerId, accepting)
   await expectIntegrity(a)
   await expectIntegrity(b)
 

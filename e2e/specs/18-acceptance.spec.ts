@@ -1,7 +1,7 @@
 import type { Locator } from '@playwright/test'
 import { deleteAllMyData, expect, expectReloadAfterLeaving, shot, test } from '../fixtures.ts'
 import type { Session } from '../fixtures.ts'
-import { createTheBudget, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
+import { acceptanceOn, createTheBudget, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
 
 // Family acceptance (HIST-3 part 5, D-1185), two accounts, only where the server has acceptance on:
 // 1. A creates "Acceptance check" and invites B, who joins. The spec detects acceptance as the app does: a budget's
@@ -53,10 +53,9 @@ test('accepting the changes of others in a family budget', async ({ as, family, 
   // 1. The budget, then the detection the app uses, then the invite. The 409 is expected only once the spec runs
   // (a skipped test must not leave an expectation unmet).
   const ledgerId = await createTheBudget(a, BUDGET, 'accept')
-  const pending = await a.context.request.get(`/api/family-ledgers/${ledgerId}/pending`)
-  if (pending.status() !== 200) {
+  if (!await acceptanceOn(a, ledgerId)) {
     await deleteAllMyData(a)
-    test.skip(true, `Family acceptance is off (the pending summary answers ${pending.status()}): start the stack with FAMILY_ACCEPTANCE_ENABLED=true.`)
+    test.skip(true, 'Family acceptance is off (the pending summary answers 404): start the stack with FAMILY_ACCEPTANCE_ENABLED=true.')
   }
   watch.expect({
     method: 'POST', path: /^\/api\/family-ledgers\/\d+\/records$/, status: 409,

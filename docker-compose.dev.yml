@@ -15,3 +15,7 @@ services:
     environment:
       # The pages come from the Vite dev server here, so the links the api hands out (invites) point to it.
       APP_PUBLIC_URL: http://localhost:5173
+      # D-1520: the invite limit's hourly count (D-29, 50 by default and in production) raised for the dev stack only,
+      # so that consecutive local e2e runs don't answer 429. The per-minute limit stays 10. Never set it in
+      # deploy/app/docker-compose.yml (InviteLimitConfigurationTests).
+      APP_FAMILY_INVITES_PER_HOUR: "1000"

@@ -208,6 +208,32 @@ class FamilySnapshotApiTests extends FamilyApiTest {
         assertThat(count("SELECT count(*) FROM snapshot WHERE ledger_id = ?", family)).isEqualTo(1);
     }
 
+    /**
+     * D-1461 against D-1474's book restore: with acceptance off the family snapshot's restore is refused with
+     * FAMILY_ACCEPTANCE_OFF, and the same member's book restore, whose snapshot covers the budget, still restores the
+     * budget's record (no pending changes exist with acceptance off).
+     */
+    @Test
+    void aBookRestoreStillWorksWhileTheFamilyRestoreIsRefused() throws IOException {
+        JsonNode record = created(post(alice, uri + "/records", expense("2026-09-10", groceries, "30", kid, "")));
+        long id = record.get("id").asLong();
+        long familySnapshot = takeSnapshot(alice, "{}").get("id").asLong();
+        long bookSnapshot = body(post(alice, "/api/snapshots", "{}"), HttpStatus.CREATED).get("id").asLong();
+        ok(patch(alice, uri + "/records/" + id + "?version=" + ok(get(alice, uri + "/records/" + id)).get("version")
+                .asLong(), "{\"amount\": \"40\"}"));
+
+        assertThat(codeOf(post(alice, uri + "/snapshots/" + familySnapshot + "/restore", "{\"atRevision\": "
+                + revision(family) + "}"), HttpStatus.CONFLICT)).isEqualTo("FAMILY_ACCEPTANCE_OFF");
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("amount").asText()).isEqualTo("40.00");
+
+        JsonNode preview = ok(post(alice, "/api/snapshots/" + bookSnapshot + "/restore-preview", "{}"));
+        assertThat(FamilyRestoreApplyApiTests.blockers(preview)).isEmpty();
+        ok(post(alice, "/api/snapshots/" + bookSnapshot + "/restore", FamilyRestoreApplyApiTests.at(preview)));
+        assertThat(ok(get(alice, uri + "/records/" + id)).get("amount").asText()).isEqualTo("30.00");
+        assertThat(ok(get(alice, "/api/reports/integrity"))).isEmpty();
+        assertThat(ok(get(bob, "/api/reports/integrity"))).isEmpty();
+    }
+
     @Test
     void theThousandAndFirstIsRefused() throws IOException {
         jdbc.sql("INSERT INTO snapshot (ledger_id, revision, name, kind) "

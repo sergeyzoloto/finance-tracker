@@ -33,6 +33,9 @@ async function run(names: Record<string, string>, passwords: Record<string, stri
   return { status, log: fake.log }
 }
 
+/** The session folders in the temporary folder (`createSessionDir`), this run's and any other's. */
+const sessionFolders = () => readdirSync(tmpdir()).filter((n) => n.startsWith('finance-e2e-'))
+
 const A = TEST_ROLES.A
 const B = TEST_ROLES.B
 const both = { [A.login]: TEST_PASSWORD, [B.login]: TEST_PASSWORD }
@@ -42,6 +45,9 @@ const api = (log: Logged[]) => log.filter((l) => l.server === 'app' && (l.path.s
 
 describe('the guards with a real browser', { timeout: 120_000 }, () => {
   test('everything as expected: each account signed in once, checked, used, then deleted and signed out', async () => {
+    // Only this run's session folder counts: one left behind by an earlier run that was killed (SIGKILL, a closed
+    // terminal) is no failure of this one (D-1522).
+    const before = new Set(sessionFolders())
     const { status, log } = await run({ [A.login]: A.name, [B.login]: B.name }, both)
     assert.equal(status, 0)
     assert.equal(log.filter((l) => l.server === 'keycloak' && l.method === 'POST').length, 2, 'one sign-in per account')
@@ -53,7 +59,7 @@ describe('the guards with a real browser', { timeout: 120_000 }, () => {
       `GET /api/me ${A.login}`, `DELETE /api/me/data ${A.login}`, `POST /logout ${A.login}`,
       `GET /api/me ${B.login}`, `DELETE /api/me/data ${B.login}`, `POST /logout ${B.login}`,
     ])
-    assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith('finance-e2e-')).length, 0, 'the session folder is gone')
+    assert.deepEqual(sessionFolders().filter((n) => !before.has(n)), [], 'the session folder is gone')
   })
 
   test("/api/me naming someone else: the run aborts, with no further request from any account", async () => {

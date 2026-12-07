@@ -49,7 +49,7 @@ cd backend
 
 Tests run from an IDE use its JVM's zone unless its VM arguments hold `-Duser.timezone=Pacific/Kiritimati`; Maven's runs and CI always do. When VS Code is open, run `./mvnw -B clean verify`. Its Java extension writes Eclipse-compiled classes into `target/classes`, and `ArchitectureTests` misreads their lambdas (`lambda$N`), so it fails on code that is fine. CI builds from scratch and is not affected.
 
-Without a JDK (for example on a machine with only a JRE), run Maven in Docker from the repository root. Add `-Dtest=ApiTests` before `-Dmaven.repo.local` to run one class:
+Without a JDK (for example on a machine with only a JRE), run Maven in Docker from the repository root. The whole repository is mounted, since `InviteLimitConfigurationTests` reads the compose files next to `backend/` (D-1524). Add `-Dtest=ApiTests` before `-Dmaven.repo.local` to run one class:
 
 ```bash
 docker run --rm --network host \
@@ -57,7 +57,7 @@ docker run --rm --network host \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$HOME/.m2:/var/maven/.m2" -e HOME=/var/maven \
   -e TESTCONTAINERS_HOST_OVERRIDE=localhost -e TESTCONTAINERS_RYUK_DISABLED=true \
-  -v "$PWD/backend:/app" -w /app \
+  -v "$PWD:/repo" -w /repo/backend \
   maven:3.9-eclipse-temurin-21 mvn -B test -Dmaven.repo.local=/var/maven/.m2/repository
 ```
 

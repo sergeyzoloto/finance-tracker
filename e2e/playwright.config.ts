@@ -22,7 +22,7 @@ const quiet = { trace: 'off', screenshot: 'off', video: 'off' } as const
  * Entries and Accounts (UX-11), then Account (UX-15: the account console and back), in this order
  * (workers 1, files in order); the guards' tests run a probe instead.
  */
-const specs = t === 'test' ? /guards-probe\.spec\.ts$/ : /(0[2-9]|1\d)-[a-z0-9-]+\.spec\.ts$/
+const specs = t === 'test' ? /guards-probe\.spec\.ts$/ : /(0[2-9]|1\d|20)-[a-z0-9-]+\.spec\.ts$/
 
 const projects: Project[] = [
   // Pages without signing in: run first, on their own.

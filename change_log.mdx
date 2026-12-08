@@ -3,6 +3,31 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-08 · SNAP-UI-2: single-record history in the UI, version restore, deleted records (D-1531 to D-1537)
+
+Committed as `feat(history-ui): record history, version restore and deleted records (SNAP-UI-2, D-1531–D-1536)`, the commit that adds this entry (D-1537 is in it too).
+
+**Changes**
+- Backend: `GET /api/history/archived` (`RecordHistory.archived`) also lists records the user deleted: latest version DELETE with cause EDIT, IMPORT or RESTORE and the live row gone; a category merge (MERGE), LEAVE, PROVISION, DEMO, BASELINE or RECONCILE is not listed (D-1531). Items gain `op`, `restoreSeq` (the latest version that is neither DELETE nor ARCHIVE) and `imported` (that version's `externalRef` starts with `xls:`, D-1532). Still two statements. API tests in `RestoreVersionApiTests` (a deleted entry listed, restored and gone from the list; another user sees nothing; the imported flag; a merged category not listed), `FamilyVersionRestoreApiTests` (a deleted family record), `ArchivedListStatementsApiTests`.
+- Frontend: `HistoryPanel.tsx` offers "Restore this version" for entries and family records (D-1533), shows times in the user's time zone and format, and reloads its page after a restore. The shared flow is in `RestoreFlow.tsx` and `recordRestore.ts`, moved out of `Snapshots.tsx`: preview, confirmation, Accept in place on `FAMILY_PENDING_CHANGES`, a new preview on `RESTORE_STALE`, blockers on 422, and the restorer's own "paid later" line. For a family record, Continue waits until the app knows whether acceptance is on (D-1535). The History page has a new "Deleted records" section: one paged list (`deleted-page` in the URL, 20 a page), grouped under "My book" and each family budget, with a note on imported rows (D-1534). A record a restore removed (an ARCHIVE, or a DELETE with cause RESTORE; the item's `byRestore`) reads "Removed by a restore", any other "Deleted" (D-1537, the owner's request).
+- Tests: `RecordRestore.test.tsx` (21 tests), `HistoryPanel.test.tsx`, `Snapshots.test.tsx`, `activity.test.ts` (another member's view of a version restore shows no account details and no paid-later count).
+- E2E: `e2e/specs/20-record-history.spec.ts` with three cases: an entry's first version restored, a deleted entry restored from "Deleted records", a family record's version restored (with acceptance on the partner accepts). `e2e/playwright.config.ts`'s spec pattern now takes `20-` (D-1536).
+- Docs: ADR 0006 section 16.14, `docs/claude/backend-map.md`, `frontend-map.md`, `test-catalog.md`, `e2e/CLAUDE.md`.
+
+**Verified**
+- `cd backend && ./mvnw -B clean verify` (full tier, scale 1.0, final code): exit 0, `Tests run: 1189, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 913 s.
+- `cd frontend && npm test` (final code): exit 0, `Test Files 71 passed (71)`, `Tests 967 passed (967)`.
+- `cd e2e && npm run e2e:local`, acceptance off (`./dev.sh`): exit 0, 795 s, setup 2 passed, `52 passed`, `10 skipped`, `Result: PASSED`. The run before it failed (exit 1, 50 passed, 2 failed) on the new family test only: after checking `/history` it invited the partner without going back to the budget page; the spec now goes back first.
+- `cd e2e && npm run e2e:local`, acceptance on (`FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`, api healthy, `FAMILY_ACCEPTANCE_ENABLED=true` in the api container): exit 0, 908 s, setup 2 passed, `56 passed`, `6 skipped`, `Result: PASSED`; `acceptance`, `snapshots` and `record-history` passed at 1280 and 375 px.
+- `cd e2e && npm run test:guards`, alone after both runs: exit 0, `tests 39`, `pass 39`, `fail 0`, `skipped 0`, 18 s.
+- An earlier e2e run (acceptance off, before the review fixes) failed on `ENOSPC: no space left on device`; the disk was freed and both runs above are on the final code.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+- Strict review: rejected in round 1 (system-deleted merged categories were listed), approved in round 2. D-1537 was not reviewed again.
+
+**Open**
+- Review notes left open: if the pending summary fails on the network, the family confirmation leaves out the Accept sentence; `RecordHistory.archived`'s query text could be split into named locals.
+- Not automated: nothing beyond the three e2e cases; no production e2e (never run by the agent).
+
 ## 2026-12-08 · OPS-DOC-1: the HIST-5 deploy and acceptance on recorded, the runbook's deploy flow on main, the apex spec's setting (D-1527 to D-1530)
 
 Committed as `docs(deploy): record the HIST-5 deploy and acceptance on, the deploy flow on main, the apex spec's setting (OPS-DOC-1, D-1527–D-1530)`, the commit that adds this entry.

@@ -16,7 +16,12 @@ type Answer = { status: number; body?: unknown }
 type Handler = Answer | ((body: unknown) => Answer)
 let calls: { url: string; method: string; body: unknown }[] = []
 
-function stubApi(answers: Record<string, Handler>) {
+const DELETED = (p = 0) => `GET /api/history/archived?page=${p}&size=20`
+const noDeleted: Answer = { status: 200, body: { content: [], page: 0, size: 20, total: 0, totalPages: 0 } }
+
+/** Answers by method and path; the deleted records' first page is empty unless the test answers it. */
+function stubApi(given: Record<string, Handler>) {
+  const answers = { [DELETED()]: noDeleted, ...given }
   calls = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'

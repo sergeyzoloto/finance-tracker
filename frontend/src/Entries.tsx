@@ -292,7 +292,8 @@ export default function Entries() {
         <button type="button" onClick={() => setPage(0)}>Back to the first page</button>
       )}
       {historyOf && (
-        <HistoryPanel kind="ENTRY" id={historyOf.id} subject={historyOf.subject} ledger={ledger} onClose={() => setHistoryOf(undefined)} />
+        <HistoryPanel kind="ENTRY" id={historyOf.id} subject={historyOf.subject} ledger={ledger}
+          onRestored={entries.reload} onClose={() => setHistoryOf(undefined)} />
       )}
     </>
   )

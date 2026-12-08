@@ -1,26 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
-import { api, ApiError, errorMessage, UNEXPECTED_ANSWER, useApi, type Account, type FamilyLedger } from './api'
-import { PendingOffer } from './Acceptance'
-import { acceptLedger } from './acceptance'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router'
+import { api, errorMessage, familyLedgersOn, useApi, type FamilyLedger } from './api'
 import { Errors, Field, Loading } from './components'
 import { useMe } from './me'
 import {
-  ACCEPTANCE_OFF, ACCEPTANCE_OFF_TEXT, allBlockers, BLOCKED_TEXT, blockerText, changedCount, countLines, createPath,
-  FAMILY_CONFIRM_TEXT, formatInZone, kindLabel, listPath, MEMBER_NOT_ACTIVE, MEMBER_NOT_ACTIVE_TEXT, NOT_FOUND_TEXT,
-  paymentLater, restoredPaymentLater, PAID_LATER_CODE, PAID_LATER_NAME, paidLaterText, pageKey, pageParam, PENDING_CODE,
-  previewPath, restoreBody, restoredText, restorePath, SAFETY_TEXT, STALE, STALE_TEXT, takerName, type Preview,
-  type RestoreResult, type Snapshot, type SnapshotPage, type SnapshotScope,
+  DELETED_PAGE_KEY, deletedPath, IMPORTED_NOTE, isDeletedPage, removedLabel, type DeletedPage, type DeletedRecord,
+} from './recordRestore'
+import { OutcomeLines, RestoreFlow, VersionRestore, type Outcome } from './RestoreFlow'
+import {
+  ACCEPTANCE_OFF_TEXT, BLOCKED_TEXT, changedCount, createPath, FAMILY_CONFIRM_TEXT, formatInZone, kindLabel, listPath,
+  MEMBER_NOT_ACTIVE_TEXT, NOT_FOUND_TEXT, pageKey, pageParam, previewPath, restoredPaymentLater, restoredText,
+  restorePath, takerName, type Snapshot, type SnapshotPage, type SnapshotScope,
 } from './snapshots'
 
 const isSnapshotPage = (a: unknown): a is SnapshotPage => {
   const p = a as SnapshotPage | null
   return !!p && Array.isArray(p.content) && typeof p.page === 'number' && typeof p.totalPages === 'number'
-}
-
-const isPreview = (a: unknown): a is Preview => {
-  const p = a as Preview | null
-  return !!p && typeof p.restorable === 'boolean' && Array.isArray(p.blockers) && typeof p.counts === 'object' && p.counts !== null
 }
 
 /**
@@ -53,11 +48,10 @@ export default function Snapshots({ families, onRestored = () => {} }: {
         <SnapshotSection key={f.id} scope={{ kind: 'family', ledgerId: f.id }} title={f.name}
           generation={generation} onRestored={restored} />
       ))}
+      <DeletedRecords families={sorted} generation={generation} onRestored={restored} />
     </section>
   )
 }
-/** What a restore ended with, shown above the section's list once the flow has closed. */
-interface Outcome { text: string; later: { count: number; own: boolean } }
 
 function SnapshotSection({ scope, title, generation, onRestored }: {
   scope: SnapshotScope
@@ -130,12 +124,7 @@ function SnapshotSection({ scope, title, generation, onRestored }: {
         <button type="submit" disabled={taking}>Take snapshot</button>
       </form>
       {taken && <p className="success" role="status">{taken}</p>}
-      {outcome && (
-        <div className="restore-outcome">
-          <p className="success" role="status">{outcome.text}</p>
-          {outcome.later.count > 0 && <PaidLater count={outcome.later.count} own={outcome.later.own} done />}
-        </div>
-      )}
+      {outcome && <OutcomeLines outcome={outcome} />}
       <Errors messages={[takeError]} />
       {error !== undefined && (
         <>
@@ -163,7 +152,17 @@ function SnapshotSection({ scope, title, generation, onRestored }: {
                 <button type="button" disabled={restoring?.id === s.id}
                   onClick={() => { setOutcome(undefined); setRestoring(s) }}>Restore…</button>
                 {restoring?.id === s.id && (
-                  <RestoreFlow kind={scope.kind} ledgerId={family ? scope.ledgerId : null} snapshot={s}
+                  <RestoreFlow label={`Restore “${s.name}”`} previewUrl={previewPath(scope, s.id)}
+                    restoreUrl={restorePath(scope, s.id)} ledgerId={family ? scope.ledgerId : null} book={!family}
+                    texts={{
+                      notFound: NOT_FOUND_TEXT, acceptanceOff: ACCEPTANCE_OFF_TEXT, memberNotActive: MEMBER_NOT_ACTIVE_TEXT,
+                      blocked: BLOCKED_TEXT, nothing: 'Everything is already as in this snapshot.',
+                      confirmTitle: `Restore “${s.name}”?`, ...(family ? { confirmFamily: FAMILY_CONFIRM_TEXT } : {}),
+                    }}
+                    outcome={(preview, result) => ({
+                      // The count frozen with the outcome: a family restore's from its answer, a book restore's from the preview.
+                      text: restoredText(s.name, changedCount(result)), later: restoredPaymentLater(preview, result),
+                    })}
                     onClose={() => setRestoring(undefined)} onRestored={done} />
                 )}
               </li>
@@ -185,207 +184,116 @@ function SnapshotSection({ scope, title, generation, onRestored }: {
   )
 }
 
-type Step = 'preview' | 'confirm'
-
-/** A refusal in words, with Accept for pending changes, which previews again after it. */
-function Refusal({ ledgerId, failure, accept }: { ledgerId: number | null; failure: Error; accept: () => Promise<number> }) {
-  if (failure instanceof ApiError && failure.status === 404) return <Errors messages={[NOT_FOUND_TEXT]} />
-  if (failure instanceof ApiError && failure.code === PENDING_CODE && ledgerId !== null) {
-    return (
-      <>
-        <PendingOffer failure={failure} accept={accept} />
-        <p><Link to={`/family/${ledgerId}`}>Open the family budget to see what is waiting</Link></p>
-      </>
-    )
-  }
-  if (failure instanceof ApiError && failure.code === ACCEPTANCE_OFF) return <Errors messages={[ACCEPTANCE_OFF_TEXT]} />
-  if (failure instanceof ApiError && failure.code === MEMBER_NOT_ACTIVE) return <Errors messages={[MEMBER_NOT_ACTIVE_TEXT]} />
-  if (failure instanceof ApiError && failure.status === 422) {
-    return (
-      <div className="error-box" role="alert">
-        <p>{BLOCKED_TEXT}</p>
-        <ul>{(failure.violations.length ? failure.violations : [failure.message]).map((v, i) => <li key={i}>{blockerText('', v)}</li>)}</ul>
-      </div>
-    )
-  }
-  return <Errors messages={[failure.message]} />
-}
-
-/** "n … payments will move…" (or "moved…" after the restore, `done`) with a link to that account's entries. */
-function PaidLater({ count, own, done = false }: { count: number; own: boolean; done?: boolean }) {
-  const accounts = useApi<Account[]>('/accounts')
-  const account = accounts.data?.find((a) => a.code === PAID_LATER_CODE)
-  const to = account ? `/entries?accountId=${account.id}&period=all` : '/accounts'
-  return (
-    <p className="notice paid-later">
-      {paidLaterText(count, own, done)} <Link to={to}>See ‘{PAID_LATER_NAME}’</Link>
-    </p>
-  )
-}
+/** One group of the deleted records: the book's, or one family budget's. */
+interface Group { key: string; title: string; ledgerId: number | null; items: DeletedRecord[] }
 
 /**
- * The restore of one snapshot: its preview, asked once when it opens (and again only on a refusal, an Accept or a
- * stale write), a confirmation, the write. Keyed on primitives, so a re-render of the page sends no new preview.
+ * The records deleted by their user or removed by a restore, newest first, a page of them at a time (the page in the
+ * URL), grouped on the page into the book's and each family budget's; each restored to its last version before.
  */
-function RestoreFlow({ kind, ledgerId, snapshot, onClose, onRestored }: {
-  kind: SnapshotScope['kind']
-  ledgerId: number | null
-  snapshot: Snapshot
-  onClose: () => void
-  onRestored: (outcome: Outcome) => void
+function DeletedRecords({ families, generation, onRestored }: {
+  families: FamilyLedger[]
+  generation: number
+  onRestored: () => void
 }) {
-  const scope = useMemo<SnapshotScope>(() => (kind === 'family' && ledgerId !== null
-    ? { kind: 'family', ledgerId } : { kind: 'book' }), [kind, ledgerId])
-  const [step, setStep] = useState<Step>('preview')
-  const [preview, setPreview] = useState<Preview>()
-  const [failure, setFailure] = useState<Error>()
-  const [busy, setBusy] = useState(false)
-  const [stale, setStale] = useState(false)
-
-  const ask = useCallback(async (): Promise<Preview | undefined> => {
-    setBusy(true)
-    setFailure(undefined)
-    try {
-      const answer = await api<unknown>(previewPath(scope, snapshot.id), 'POST')
-      if (!isPreview(answer)) throw new Error(UNEXPECTED_ANSWER)
-      setPreview(answer)
-      return answer
-    } catch (e) {
-      setPreview(undefined)
-      setFailure(e instanceof Error ? e : new Error(errorMessage(e)))
-      return undefined
-    } finally {
-      setBusy(false)
+  const { me } = useMe()
+  const familyOn = familyLedgersOn(me)
+  const [params, setParams] = useSearchParams()
+  const page = pageParam(params.get(DELETED_PAGE_KEY))
+  const { data, error, loading, reload } = useApi<DeletedPage>(deletedPath(page), isDeletedPage)
+  const go = useCallback((to: number) => setParams((current) => {
+    const next = new URLSearchParams(current)
+    if (to === 0) next.delete(DELETED_PAGE_KEY)
+    else next.set(DELETED_PAGE_KEY, String(to))
+    return next
+  }), [setParams])
+  const seen = useRef(generation)
+  // Set when this section's own restore moves to the first page: that move loads it, the generation must not again.
+  const moving = useRef(false)
+  useEffect(() => {
+    if (seen.current === generation) return
+    seen.current = generation
+    if (moving.current) {
+      moving.current = false
+      return
     }
-  }, [scope, snapshot.id])
+    reload()
+  }, [generation, reload])
+  const [restoring, setRestoring] = useState<string>()
+  const [outcome, setOutcome] = useState<Outcome>()
 
-  useEffect(() => { void ask() }, [ask])
-
-  const restore = async () => {
-    if (!preview) return
-    setBusy(true)
-    setFailure(undefined)
-    try {
-      const answer = await api<RestoreResult>(restorePath(scope, snapshot.id), 'POST', restoreBody(preview))
-      // The count frozen with the outcome: a family restore's from its answer, a book restore's from the preview.
-      onRestored({ text: restoredText(snapshot.name, changedCount(answer)), later: restoredPaymentLater(preview, answer) })
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.code === PENDING_CODE && ledgerId === null) {
-        // A book restore refused for changes waiting in a family budget: the new preview names it, with its Accept.
-        setStale(false)
-        await ask()
-        setStep('preview')
-        return
-      }
-      if (e instanceof ApiError && e.status === 409 && e.code === STALE) {
-        // The data moved since the preview: preview again and ask to confirm again.
-        setStale(true)
-        const fresh = await ask()
-        setStep(fresh?.restorable ? 'confirm' : 'preview')
-        return
-      }
-      setFailure(e instanceof Error ? e : new Error(errorMessage(e)))
-    } finally {
-      setBusy(false)
-    }
+  const items = (data?.content ?? []).filter((r) => familyOn || r.ledgerId === undefined || r.ledgerId === null)
+  const groups: Group[] = []
+  const book = items.filter((r) => r.ledgerId === undefined || r.ledgerId === null)
+  if (book.length > 0) groups.push({ key: 'book', title: 'My book', ledgerId: null, items: book })
+  const ids = [...new Set(items.filter((r) => typeof r.ledgerId === 'number').map((r) => r.ledgerId as number))]
+  const named = (id: number) => families.find((f) => f.id === id)?.name ?? 'Family budget'
+  ids.sort((a, b) => named(a).localeCompare(named(b)))
+  for (const id of ids) {
+    groups.push({ key: `family-${id}`, title: named(id), ledgerId: id, items: items.filter((r) => r.ledgerId === id) })
   }
 
-  // After an Accept, in the preview or on a refused write: preview again, from the start.
-  const acceptThen = async (id: number) => {
-    const accepted = await acceptLedger(id)
-    setStale(false)
-    setStep('preview')
-    void ask()
-    return accepted
+  const done = (result: Outcome) => {
+    setOutcome(result)
+    setRestoring(undefined)
+    if (page !== 0) {
+      moving.current = true
+      go(0)
+    }
+    onRestored()
   }
 
-  const later = preview ? paymentLater(preview) : { count: 0, own: true }
-  const blockers = preview ? allBlockers(preview) : []
-  const lines = preview ? countLines(preview.counts) : []
-  const budgets = preview && 'families' in preview ? preview.families ?? [] : []
-  const skipped = preview && 'skippedBudgets' in preview ? preview.skippedBudgets ?? [] : []
-  // Each budget with changes waiting for the user: the family snapshot's own, or each of the book preview's.
-  const pendingIn = blockers.filter((b) => b.blocker.reason === PENDING_CODE)
-    .map((b) => b.budget ?? (ledgerId !== null ? { ledgerId, name: '' } : undefined))
-    .filter((b): b is { ledgerId: number; name: string } => b !== undefined)
   return (
-    <div className="restore-flow" role="region" aria-label={`Restore “${snapshot.name}”`}>
-      {stale && <p className="notice" role="status">{STALE_TEXT}</p>}
-      {busy && !preview && <Loading what="the preview" />}
-      {failure && <Refusal ledgerId={ledgerId} failure={failure} accept={() => acceptThen(ledgerId!)} />}
-      {preview && step === 'preview' && (
+    <section className="snapshot-section" aria-labelledby="deleted-records">
+      <h3 id="deleted-records">Deleted records</h3>
+      <p className="muted small">Records you deleted, or that a restore removed. Restoring one brings back its last version.</p>
+      {outcome && <OutcomeLines outcome={outcome} />}
+      {error !== undefined && (
         <>
-          <h4>What the restore does</h4>
-          {lines.length === 0 && budgets.length === 0 && <p>Everything is already as in this snapshot.</p>}
-          {lines.length > 0 && <ul className="restore-counts">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
-          {budgets.map((b) => {
-            const own = countLines(b.counts)
-            return own.length > 0 && (
-              <div key={b.ledgerId}>
-                <p>In the family budget “{b.name}”:</p>
-                <ul className="restore-counts">{own.map((l) => <li key={l}>{l}</li>)}</ul>
-              </div>
-            )
-          })}
-          {skipped.map((s) => <p key={s.ledgerId} className="muted">“{s.name}”: {blockerText(s.reason, s.message)}</p>)}
-          {later.count > 0 && <PaidLater count={later.count} own={later.own} />}
-          {blockers.length > 0 && (
-            <div className="error-box" role="alert">
-              <p>{BLOCKED_TEXT}</p>
-              <ul>{blockers.map((b, i) => <li key={i}>{blockerText(b.blocker.reason, b.blocker.message, b.budget?.name)}</li>)}</ul>
-            </div>
-          )}
-          {pendingIn.map((b) => (
-            <PendingBlocker key={b.ledgerId} ledgerId={b.ledgerId} name={b.name} accept={() => acceptThen(b.ledgerId)} />
-          ))}
-          <div className="actions">
-            {preview.restorable && (
-              <button type="button" className="primary" disabled={busy} onClick={() => setStep('confirm')}>Continue</button>
-            )}
-            <button type="button" onClick={onClose}>Cancel</button>
-          </div>
+          <Errors messages={[error]} />
+          <button type="button" onClick={reload}>Try again</button>
         </>
       )}
-      {preview && step === 'confirm' && (
-        <>
-          <h4>Restore “{snapshot.name}”?</h4>
-          <p>{SAFETY_TEXT}</p>
-          {kind === 'family' && <p>{FAMILY_CONFIRM_TEXT}</p>}
-          {later.count > 0 && <PaidLater count={later.count} own={later.own} />}
-          <div className="actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => void restore()}>Restore</button>
-            <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
-          </div>
-        </>
+      {error === undefined && !data && <Loading />}
+      {error === undefined && data && items.length === 0 && (
+        <p className="empty">{page > 0 ? 'No deleted records on this page.' : 'No deleted records.'}</p>
       )}
-      {!preview && failure && <button type="button" onClick={onClose}>Close</button>}
-    </div>
-  )
-}
-
-/** A pending-changes blocker: Accept here, or open the budget where the banner is; then the preview is made again. */
-function PendingBlocker({ ledgerId, name, accept }: { ledgerId: number; name: string; accept: () => Promise<number> }) {
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string>()
-  const run = async () => {
-    setBusy(true)
-    setProblem(undefined)
-    try {
-      await accept()
-    } catch (e) {
-      setProblem(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const where = name === '' ? '' : ` in “${name}”`
-  return (
-    <div className="pending-blocker">
-      <p>
-        <button type="button" disabled={busy} onClick={() => void run()}>{`Accept the changes${where}`}</button>
-        {' '}<Link to={`/family/${ledgerId}`}>{name === '' ? 'Open the family budget' : `Open “${name}”`}</Link>
-      </p>
-      <Errors messages={[problem]} />
-    </div>
+      {error === undefined && data && groups.map((g) => (
+        <div key={g.key} className="deleted-group">
+          <h4>{g.title}</h4>
+          <ol className="snapshot-list" aria-busy={loading} aria-label={`Deleted records of ${g.title}`}>
+            {g.items.map((r) => {
+              const key = `${r.type}:${r.id}`
+              return (
+                <li key={key} className="snapshot-row">
+                  <div className="snapshot-facts">
+                    <strong>{r.label}</strong>
+                    <span className="badge">{removedLabel(r)}</span>
+                    <span className="muted small">{formatInZone(r.at, me.timeZone)}</span>
+                  </div>
+                  {r.imported && <p className="notice small">{IMPORTED_NOTE}</p>}
+                  <button type="button" disabled={restoring === key}
+                    onClick={() => { setOutcome(undefined); setRestoring(key) }}>Restore…</button>
+                  {restoring === key && (
+                    <VersionRestore kind={r.type} id={r.id} seq={r.restoreSeq} what={r.label} title={`Restore ${r.label}?`}
+                      ledgerId={g.ledgerId} onClose={() => setRestoring(undefined)} onRestored={done} />
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+      ))}
+      {error === undefined && data && data.totalPages > 1 && (
+        <nav className="pager" aria-label="Pages of deleted records">
+          <button type="button" disabled={page === 0} onClick={() => go(page - 1)}>← Newer</button>
+          <span>{page * data.size + 1}–{page * data.size + data.content.length} of {data.total}</span>
+          <button type="button" disabled={page + 1 >= data.totalPages} onClick={() => go(page + 1)}>Older →</button>
+        </nav>
+      )}
+      {error === undefined && data && data.content.length === 0 && page > 0 && (
+        <button type="button" onClick={() => go(0)}>Back to the first page</button>
+      )}
+    </section>
   )
 }

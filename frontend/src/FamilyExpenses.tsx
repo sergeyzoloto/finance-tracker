@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   api, ApiError, familyLedgersOn, formatDate, formatInstant, useApi, type Account, type Category, type Counterparty, type FamilyJournalPage,
@@ -22,7 +22,7 @@ import { useFamilyApi, useFamilyMutation, type FamilyData } from './familyData'
 import { isRecordPage } from './guards'
 import { JournalList } from './FamilyJournal'
 import HistoryPanel from './HistoryPanel'
-import { FamilyPendingOffer, PendingMark, useReloadOnAccept } from './Acceptance'
+import { FamilyPendingOffer, PendingMark, useAcceptance, useReloadOnAccept } from './Acceptance'
 import { PENDING_MARK_NOTE } from './acceptance'
 import { useMe } from './me'
 import { LATER, sideLabel } from './FamilySettlement'
@@ -141,6 +141,9 @@ export function RecordDetail({ family }: { family: FamilyData }) {
   useReloadOnAccept(record.reload)
   const [saved, setSaved] = useState(false)
   const [history, setHistory] = useState(false)
+  // An Accept inside the History panel goes through the page's scope, so its banner follows.
+  const { accept: acceptFromScope } = useAcceptance()
+  const acceptHere = useCallback(() => acceptFromScope(), [acceptFromScope])
   // The record's history is a family request: none, and no action, while the family budget is switched off.
   const historyOn = familyLedgersOn(useMe().me)
   // The reader's own counterparty and payee, named on their record page by their own list (D-80, D-81).
@@ -221,7 +224,8 @@ export function RecordDetail({ family }: { family: FamilyData }) {
       </div>
       {historyOn && history && (
         <HistoryPanel kind="FAMILY_RECORD" id={r.id} subject={`${named}, ${formatDate(r.date)}`}
-          onClose={() => setHistory(false)} />
+          ledgerId={family.ledger.id} accept={acceptHere}
+          onRestored={() => { record.reload(); journal.reload() }} onClose={() => setHistory(false)} />
       )}
       {r.pendingForMe === true && <p className="notice" role="note">{PENDING_MARK_NOTE}</p>}
       {r.frozen && (

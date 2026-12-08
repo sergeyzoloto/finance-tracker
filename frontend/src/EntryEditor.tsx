@@ -112,7 +112,7 @@ export default function EntryEditor({ families }: { families?: FamilyLedger[] })
       ) : title}
       {history && entry.data && (
         <HistoryPanel kind="ENTRY" id={entry.data.id} subject={`Entry of ${formatDate(entry.data.entryDate)}`} ledger={ledger}
-          onClose={() => setHistory(false)} />
+          onRestored={entry.reload} onClose={() => setHistory(false)} />
       )}
       <EntryFormView
         key={entry.data ? `${entry.data.id}:${entry.data.version}` : 'new'}

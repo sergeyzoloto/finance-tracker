@@ -62,6 +62,17 @@ describe('the Activity request and sentences', () => {
       .toBe('Restored “S”: 1 record changed')
   })
 
+  it('says a deleted record’s restore as any version restore, and never another member’s account or paid-later count', () => {
+    const details = {
+      kind: 'VERSION', runId: 1, recordType: 'FAMILY_RECORD', recordId: 5, seq: 1, counts: { RETURNED: 1 },
+      label: 'expense of 2026-09-10, 30.00 EUR', restorerPaymentLater: 2, ownPaymentLater: 2,
+      ownPaymentLaterText: '2 of your payments moved', accountId: 41, accountName: 'Revolut USD',
+    }
+    const text = sentence({ ...family('RESTORE', 'Ben', null), details })
+    expect(text).toBe('Restored a version of expense of 2026-09-10, 30.00 EUR')
+    expect(text).not.toMatch(/Revolut|payments|2 of/)
+  })
+
   it('says each family kind with the names the API sent', () => {
     expect(sentence(family('MEMBER_JOINED', 'Ben', 'Ben'))).toBe('Ben joined the family budget')
     expect(sentence(family('SEAT_CLAIMED', 'Ben', 'Ben'))).toBe('Ben took their place in the family budget')

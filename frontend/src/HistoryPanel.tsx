@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { api, ApiError, formatInstant } from './api'
+import { api, ApiError } from './api'
 import { Errors, Loading } from './components'
 import {
   actorLabel, causeLabel, changeLine, historyPath, isLastPage, namesOf, opLabel, withMore, type HistoryPage,
   type HistoryVersion, type RecordKind,
 } from './history'
 import type { Ledger } from './ledger'
+import { useMe } from './me'
+import { restorable } from './recordRestore'
+import { OutcomeLines, VersionRestore, type Outcome } from './RestoreFlow'
+import { formatInZone } from './snapshots'
 
 /** The sheet's own breakpoint is the app's: under 40rem the panel fills the screen. */
 const WIDE = '(min-width: 40rem)'
@@ -66,6 +70,7 @@ function useHistory(kind: RecordKind, id: number) {
   const nextPage = last ? last.page + 1 : 0
   return {
     versions, state, error, missing,
+    reload: () => fetchPage(0, true),
     more: last !== undefined && !isLastPage(last),
     loadMore: () => fetchPage(nextPage, false),
     retry: () => fetchPage(nextPage, last === undefined),
@@ -78,12 +83,18 @@ function useHistory(kind: RecordKind, id: number) {
  *
  * @param subject what the record is called, shown under the title
  * @param ledger what names a personal entry's accounts, categories and payee; an id it can't name shows as removed
+ * @param ledgerId a family record's budget, which a restore of one of its versions needs
+ * @param accept accepts the budget's pending changes (the page's own, so its banner follows)
+ * @param onRestored after a version was restored: the page loads its record or list again
  */
-export default function HistoryPanel({ kind, id, subject, ledger, onClose }: {
+export default function HistoryPanel({ kind, id, subject, ledger, ledgerId, accept, onRestored, onClose }: {
   kind: RecordKind
   id: number
   subject?: string
   ledger?: Ledger
+  ledgerId?: number
+  accept?: (ledgerId: number) => Promise<number>
+  onRestored?: () => void
   onClose: () => void
 }) {
   const sheet = useSheet()
@@ -96,6 +107,18 @@ export default function HistoryPanel({ kind, id, subject, ledger, onClose }: {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  const { me } = useMe()
+  // Offered for an entry and a family record (one with its budget); one restore open at a time.
+  const offers = kind === 'ENTRY' || (kind === 'FAMILY_RECORD' && ledgerId !== undefined)
+  const [restoring, setRestoring] = useState<number>()
+  const [outcome, setOutcome] = useState<Outcome>()
+  const restored = (result: Outcome) => {
+    setOutcome(result)
+    setRestoring(undefined)
+    history.reload()
+    onRestored?.()
+  }
 
   const first = history.versions.length === 0
   const loading = history.state === 'loading'
@@ -110,6 +133,7 @@ export default function HistoryPanel({ kind, id, subject, ledger, onClose }: {
           </div>
           <button type="button" ref={close} onClick={onClose}>Close</button>
         </header>
+        {outcome && <OutcomeLines outcome={outcome} />}
         {history.missing && <p className="empty">There is no history for this item.</p>}
         {!history.missing && first && loading && <Loading what="the history" />}
         {!history.missing && first && !loading && history.error === undefined && (
@@ -123,7 +147,21 @@ export default function HistoryPanel({ kind, id, subject, ledger, onClose }: {
         )}
         {!history.missing && !first && (
           <ol className="history-list">
-            {history.versions.map((v) => <VersionItem key={v.seq} version={v} kind={kind} names={names} />)}
+            {history.versions.map((v, i) => (
+              <VersionItem key={v.seq} version={v} kind={kind} names={names} zone={me.timeZone}>
+                {offers && restorable(v.op, i === 0) && (
+                  <>
+                    <button type="button" disabled={restoring === v.seq}
+                      onClick={() => { setOutcome(undefined); setRestoring(v.seq) }}>Restore this version</button>
+                    {restoring === v.seq && (
+                      <VersionRestore kind={kind} id={id} seq={v.seq} what="this version" title="Restore this version?"
+                        ledgerId={ledgerId ?? null} accept={accept} onClose={() => setRestoring(undefined)}
+                        onRestored={restored} />
+                    )}
+                  </>
+                )}
+              </VersionItem>
+            ))}
           </ol>
         )}
         {!history.missing && !first && history.error !== undefined && (
@@ -143,13 +181,19 @@ export default function HistoryPanel({ kind, id, subject, ledger, onClose }: {
   )
 }
 
-function VersionItem({ version, kind, names }: { version: HistoryVersion; kind: RecordKind; names: ReturnType<typeof namesOf> }) {
+function VersionItem({ version, kind, names, zone, children }: {
+  version: HistoryVersion
+  kind: RecordKind
+  names: ReturnType<typeof namesOf>
+  zone: string | null | undefined
+  children?: ReactNode
+}) {
   const cause = causeLabel(version.cause)
   return (
     <li className="history-version">
       <div className="history-line">
         <strong>{opLabel(version.op)}</strong>
-        <span className="muted small">{formatInstant(version.at)}</span>
+        <span className="muted small">{formatInZone(version.at, zone)}</span>
       </div>
       <p className="small">{actorLabel(version.actor)}{cause && <span className="badge">{cause}</span>}</p>
       {version.changes.length > 0 && (
@@ -157,6 +201,7 @@ function VersionItem({ version, kind, names }: { version: HistoryVersion; kind: 
           {version.changes.map((c, i) => <li key={`${c.field}:${i}`}>{changeLine(kind, c, names)}</li>)}
         </ul>
       )}
+      {children}
     </li>
   )
 }

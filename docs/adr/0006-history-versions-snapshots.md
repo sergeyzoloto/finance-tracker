@@ -2652,3 +2652,38 @@ gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint chan
   step 5 of a deploy).
 - Note: CI's three `setup-java` steps (two in `ci.yml`, one in `ci-ubuntu-26.yml`) already have `cache: maven`; no
   change (the 429 came anyway, on a cache miss or a first fetch).
+
+### 16.14 SNAP-UI-2 as built (2026-12-08)
+
+One record's history in the interface: restore one version, list the deleted records and restore them.
+
+- D-1531 (manager) `GET /api/history/archived` lists the records whose latest version is DELETE of the cause EDIT
+  (deleted by their user), IMPORT or RESTORE, or ARCHIVE (removed by a restore), and whose live row is gone. A DELETE
+  of any other cause is the system's own and is not listed: MERGE (a starter category merged into a new family
+  budget's, D-11, at creation, import or demo), LEAVE, RETURN, PROVISION, DEMO, BASELINE, RECONCILE. The allowlist is
+  `RecordHistory.USER_DELETE_CAUSES` (a family record's soft-deleted or gone). Each item
+  has `op` and `restoreSeq`, the seq of the record's latest version that is neither DELETE nor ARCHIVE, the version
+  its restore goes to; an item with no such version is left out. `restoreSeq` comes from a lateral join in the same
+  two statements, so `ArchivedListStatementsApiTests` still counts the same for 10 and 1,000 records.
+- D-1532 (manager) An item has `imported: true` (left out otherwise) when its `restoreSeq` version came from the Excel
+  import (Claude's reading of "the content's marker"): that version's content `externalRef` starts with `xls:`, for
+  an entry (`xls:<ID>`) and a family record (`xls:<seat>:<ID>`) alike. That version is what a restore writes back,
+  its `externalRef` with it. The page says "This row came from your Excel import: the next import may bring it back or
+  overwrite it." (D-1219).
+- D-1533 (Claude's) "Restore this version" is offered in the History panel for an entry and a family record only, on
+  every version but the newest one loaded first (what the record is now) and never on a DELETE or ARCHIVE version;
+  accounts, categories and counterparties get none for now, since their pages would not reload after it.
+- D-1534 (Claude's) "Deleted records" is one section of the History page with one request a page (20, the page in the
+  URL as `deleted-page`); on each page the items are grouped under "My book" and each family budget's name (with
+  family budgets off only the book's). Every type the endpoint lists is shown and restorable, with its label, "Deleted"
+  or "Removed by a restore" and the time in the user's zone.
+- D-1535 (Claude's) The flow is shared with the snapshots' (`RestoreFlow.tsx`). A family record's confirmation says
+  "The other members will receive the change to Accept." only while acceptance is on, found out through the pending
+  summary as the rest of the app does; Continue waits for that answer. The outcome reads "Restored this version: n records changed." (or the deleted
+  record's label in place of "this version"); its paid-later line is the restorer's own, the sum of the answer's
+  `families[].ownPaymentLater` (D-1515), "moved … — place them." In the record's page the Accept of a pending refusal
+  goes through the page's acceptance scope, so its banner follows.
+- D-1537 (Claude's, the owner's request) Each archived item has `byRestore`: true for an ARCHIVE and for a DELETE of
+  the cause RESTORE (a restore deleted it), computed in the same statement. The page reads "Removed by a restore" for
+  those and "Deleted" for the user's own (and an import's) deletes.
+- D-1536 (Claude's) The e2e pattern takes `20-` (`playwright.config.ts`): the new spec is `20-record-history.spec.ts`.

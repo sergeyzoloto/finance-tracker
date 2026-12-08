@@ -330,6 +330,40 @@ class FamilyVersionRestoreApiTests extends FamilyApiTest {
         everyLedgerIsWhole(alice, bob, carol);
     }
 
+    /**
+     * D-1531: a record its member deleted is listed for every ACTIVE member (op DELETE, the version to restore to);
+     * restored by that version it comes back and leaves the list; a stranger sees nothing.
+     */
+    @Test
+    void aDeletedRecordIsListedForTheMembersAndLeavesTheListWhenRestored() throws IOException {
+        long id = record(alice, "2026-09-10", groceries, "30", kid, "").get("id").asLong();
+        remove(alice, id);
+        int deleted = latestSeq(id);
+
+        for (String member : List.of(alice, bob)) {
+            JsonNode listed = ok(get(member, "/api/history/archived?type=FAMILY_RECORD"));
+            assertThat(listed.get("content")).singleElement().satisfies(item -> {
+                assertThat(item.get("id").asLong()).isEqualTo(id);
+                assertThat(item.get("op").asText()).isEqualTo("DELETE");
+                assertThat(item.get("seq").asInt()).isEqualTo(deleted);
+                assertThat(item.get("byRestore").asBoolean()).isFalse();
+                assertThat(item.get("restoreSeq").asInt()).isEqualTo(deleted - 1);
+                assertThat(item.get("ledgerId").asLong()).isEqualTo(family);
+                assertThat(item.has("imported")).isFalse();
+            });
+        }
+        String stranger = newUser();
+        assertThat(ok(get(stranger, "/api/history/archived")).get("total").asLong()).isZero();
+
+        Done back = restore(alice, id, deleted - 1);
+
+        assertThat(counts(back.preview().get("families").get(0).get("counts"))).containsExactly("RETURNED 1");
+        assertThat(ok(get(alice, "/api/history/archived?type=FAMILY_RECORD")).get("total").asLong()).isZero();
+        othersAccept();
+        catchUp(alice);
+        everyLedgerIsWhole(alice, bob);
+    }
+
     /** D-1388: a DELETE target deletes the record again; restoring the version it already has is UNCHANGED. */
     @Test
     void aDeleteVersionDeletesAndTheCurrentVersionChangesNothing() throws IOException {
@@ -345,6 +379,13 @@ class FamilyVersionRestoreApiTests extends FamilyApiTest {
         assertThat(counts(done.preview().get("families").get(0).get("counts"))).containsExactly("DELETED 1");
         assertThat(done.result().get("families").get(0).get("counts").get("DELETED").asInt()).isOne();
         assertThat(get(alice, uri + "/records/" + id)).hasStatus(HttpStatus.NOT_FOUND);
+        // D-1537: a DELETE the restore wrote is listed as removed by a restore.
+        assertThat(ok(get(alice, "/api/history/archived?type=FAMILY_RECORD")).get("content")).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.get("id").asLong()).isEqualTo(id);
+                    assertThat(item.get("op").asText()).isEqualTo("DELETE");
+                    assertThat(item.get("byRestore").asBoolean()).isTrue();
+                });
         othersAccept();
         catchUp(alice);
 
@@ -399,6 +440,10 @@ class FamilyVersionRestoreApiTests extends FamilyApiTest {
             assertThat(item.get("seq").asInt()).isEqualTo(archive);
             assertThat(item.get("ledgerId").asLong()).isEqualTo(family);
             assertThat(item.get("label").asText()).isEqualTo("expense of 2026-09-10, 30.00 EUR");
+            assertThat(item.get("op").asText()).isEqualTo("ARCHIVE");
+            assertThat(item.get("restoreSeq").asInt()).isEqualTo(archive - 1);
+            // D-1532: its content holds the import's reference.
+            assertThat(item.get("imported").asBoolean()).isTrue();
         });
         assertThat(ok(get(alice, "/api/history/archived")).findValues("id").stream().map(JsonNode::asLong).toList())
                 .contains(id);

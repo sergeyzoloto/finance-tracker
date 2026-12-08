@@ -149,7 +149,9 @@ class HistoryController {
     }
 
     /**
-     * The records a restore removed, newest first (D-1238, D-1378, D-1390): the personal ones, and with the family
+     * The removed records, newest first (D-1238, D-1378, D-1390, D-1531): deleted by their user ({@code op} DELETE)
+     * or removed by a restore (ARCHIVE), each with the {@code restoreSeq} its version restore goes to and
+     * {@code imported} when that version came from the Excel import (D-1532); the personal ones, and with the family
      * switch on the family records of the budgets the caller is ACTIVE in; {@code type} one of ENTRY, ACCOUNT,
      * CATEGORY, COUNTERPARTY, FAMILY_RECORD (switch on), or all of them when absent.
      */

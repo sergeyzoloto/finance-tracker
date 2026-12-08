@@ -45,7 +45,7 @@ const page = (content: HistoryVersion[], p = 0, total = content.length, totalPag
 const path = (kind: string, id: number, p = 0) => `/api/history/${kind}/${id}?page=${p}&size=20`
 
 const open = (kind: 'ENTRY' | 'ACCOUNT' = 'ACCOUNT', id = 1) =>
-  render(<HistoryPanel kind={kind} id={id} subject="Cash" ledger={testLedger} onClose={() => {}} />)
+  render(<WithMe><MemoryRouter><HistoryPanel kind={kind} id={id} subject="Cash" ledger={testLedger} onClose={() => {}} /></MemoryRouter></WithMe>)
 
 describe('the History panel', () => {
   it('says it is loading until the first page arrives, then lists the versions newest first', async () => {
@@ -173,7 +173,7 @@ describe('the History panel', () => {
   it('closes with its Close button and with Escape', async () => {
     stubApi({ [path('ACCOUNT', 1)]: page([version(1)]) })
     const onClose = vi.fn()
-    render(<HistoryPanel kind="ACCOUNT" id={1} onClose={onClose} />)
+    render(<WithMe><MemoryRouter><HistoryPanel kind="ACCOUNT" id={1} onClose={onClose} /></MemoryRouter></WithMe>)
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(2)
@@ -196,7 +196,7 @@ describe('the actions that open it', () => {
 
   it('opens a category’s history from its row', async () => {
     stubApi({ '/api/categories': { status: 200, body: testLedger.categories }, [path('CATEGORY', 12)]: page([version(1, { op: 'CREATE' })]) })
-    render(<MemoryRouter><Categories /></MemoryRouter>)
+    render(<WithMe><MemoryRouter><Categories /></MemoryRouter></WithMe>)
     fireEvent.click(await screen.findByRole('button', { name: 'History of Groceries' }))
     expect(await screen.findByText('Created')).toBeTruthy()
   })

@@ -9,5 +9,5 @@ Playwright 1.63.0, Chromium only, Node 24; its own `package.json`, outside both 
 - Dates are typed and read through `dates.ts` helpers (`fillDate`, `expectDate`, `shownDay`), in the field's own pattern.
 - Every response of 400 or more, console error or page error on the app's origin fails a spec unless the spec names it with its reason (`fixtures.ts`, `Watch`).
 - Family specs share `family-steps.ts` (joins at least 31 s apart because of the per-minute invite limit); `09-payees` and the family steps of `07-dashboard` run only with `E2E_FAMILY=on`.
-- One sign-in per account per run (`specs/sign-in.setup.ts`); `specs/cleanup.teardown.ts` deletes both accounts' data even after a failure; retries 0, workers 1. Spec file pattern: `(0[2-9]|1\d)-…`.
+- One sign-in per account per run (`specs/sign-in.setup.ts`); `specs/cleanup.teardown.ts` deletes both accounts' data even after a failure; retries 0, workers 1. Spec file pattern: `(0[2-9]|1\d|20)-…`.
 - A new spec for a behaviour change goes in `e2e/` with the stage; the report names what could not be automated and why.

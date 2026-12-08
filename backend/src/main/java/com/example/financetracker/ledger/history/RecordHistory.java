@@ -40,16 +40,24 @@ public class RecordHistory {
             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean restoreArchived) {
     }
 
-    /** A page of the records a restore removed (D-1238, D-1378). */
+    /** A page of the removed records: deleted by their user or removed by a restore (D-1238, D-1378, D-1531). */
     public record ArchivedPage(List<ArchivedRecord> content, int page, int size, long total, int totalPages) {
     }
 
     /**
-     * A record a restore removed: its ARCHIVE version's seq, revision and time, and a short label of its last live
-     * content (D-1374); a family record's also names its budget (D-1390), null and left out for a personal one.
+     * A removed record: its removing version's seq, revision, time and op, and a short label of its last live content
+     * (D-1374); a family record's also names its budget (D-1390), null and left out for a personal one.
+     *
+     * @param op DELETE (its user deleted it) or ARCHIVE (a restore removed it) (D-1531)
+     * @param byRestore whether a restore removed it: an ARCHIVE, or a DELETE of the cause RESTORE (D-1537)
+     * @param restoreSeq the seq of its latest version that is neither DELETE nor ARCHIVE: the version a restore of it
+     *        goes to (D-1531)
+     * @param imported true when that version came from the Excel import (its content's {@code externalRef} starts
+     *        with {@code xls:}), left out otherwise (D-1532)
      */
     public record ArchivedRecord(String type, long id, int seq, long revision, Instant at, String label,
-            @JsonInclude(JsonInclude.Include.NON_NULL) Long ledgerId) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long ledgerId, String op, boolean byRestore, int restoreSeq,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean imported) {
     }
 
     /**
@@ -128,6 +136,12 @@ public class RecordHistory {
                 versions.totalPages(), archived);
     }
 
+    /**
+     * The causes of a DELETE the deleted records list (D-1531): a user's delete, an import's and a restore's; never the
+     * system's own, such as a category merged into a family budget's (MERGE) or a member's leave.
+     */
+    private static final List<Cause> USER_DELETE_CAUSES = List.of(Cause.EDIT, Cause.IMPORT, Cause.RESTORE);
+
     /** The personal record types, each with its live table ({@link #table}). */
     private static final List<RecordType> PERSONAL_TYPES =
             List.of(RecordType.ENTRY, RecordType.ACCOUNT, RecordType.CATEGORY, RecordType.COUNTERPARTY);
@@ -144,10 +158,11 @@ public class RecordHistory {
     }
 
     /**
-     * The records a restore removed (D-1238, D-1378, D-1390): a personal record whose latest version is ARCHIVE and
-     * whose live row is gone, and a family record of one of {@code families} whose latest version is ARCHIVE and whose
-     * row is soft-deleted; newest first (time, then version id), optionally of some types. Two statements, whatever
-     * the number of records or budgets.
+     * The removed records (D-1238, D-1378, D-1390, D-1531): a personal record whose latest version is DELETE (of a
+     * cause in {@link #USER_DELETE_CAUSES}) or ARCHIVE and whose live row is gone, and a family record of one of {@code families} whose latest version is
+     * DELETE or ARCHIVE and whose row is soft-deleted or gone; each only with a version to restore to (the latest that
+     * is neither, its {@code restoreSeq}); newest first (time, then version id), optionally of some types. Two
+     * statements, whatever the number of records or budgets.
      *
      * @param types the personal types listed (may be empty)
      * @param families the budgets whose family records are listed, as the caller (his ACTIVE ones); empty for none
@@ -157,17 +172,24 @@ public class RecordHistory {
             int size) {
         String archived = """
                 FROM (SELECT DISTINCT ON (ledger_id, record_type, record_id) id, ledger_id, record_type, record_id,
-                             seq, revision, at, op, content::text AS content
+                             seq, revision, at, op, cause, content::text AS content
                       FROM record_version
                       WHERE (ledger_id = :l AND record_type IN (:types))
                          OR (ledger_id IN (:fs) AND record_type = 'FAMILY_RECORD')
                       ORDER BY ledger_id, record_type, record_id, seq DESC) v
-                WHERE v.op = 'ARCHIVE'
+                CROSS JOIN LATERAL (SELECT r.seq AS restore_seq,
+                                           starts_with(r.content ->> 'externalRef', 'xls:') AS imported
+                                    FROM record_version r
+                                    WHERE r.ledger_id = v.ledger_id AND r.record_type = v.record_type
+                                      AND r.record_id = v.record_id AND r.op NOT IN ('DELETE', 'ARCHIVE')
+                                    ORDER BY r.seq DESC LIMIT 1) g
+                WHERE (v.op = 'ARCHIVE' OR (v.op = 'DELETE' AND v.cause IN (%s)))
                   AND NOT CASE v.record_type %s
                           WHEN 'FAMILY_RECORD' THEN EXISTS (SELECT FROM family_record t WHERE t.ledger_id = v.ledger_id
                                                               AND t.id = v.record_id AND t.deleted_at IS NULL)
                           ELSE FALSE END
-                """.formatted(PERSONAL_TYPES.stream().map(t -> "WHEN '" + t.name() + "' THEN EXISTS (SELECT FROM "
+                """.formatted(USER_DELETE_CAUSES.stream().map(c -> "'" + c.name() + "'")
+                        .collect(java.util.stream.Collectors.joining(", ")), PERSONAL_TYPES.stream().map(t -> "WHEN '" + t.name() + "' THEN EXISTS (SELECT FROM "
                         + table(t) + " t WHERE t.ledger_id = :l AND t.id = v.record_id)")
                         .collect(java.util.stream.Collectors.joining(" ")));
         // An IN list can't be empty: a name and an id no row has stand for none.
@@ -176,7 +198,7 @@ public class RecordHistory {
         long total = jdbc.sql("SELECT count(*) " + archived).param("l", scope.ledgerId()).param("types", names)
                 .param("fs", budgets).query(Long.class).single();
         List<ArchivedRecord> content = jdbc.sql("SELECT v.id, v.ledger_id, v.record_type, v.record_id, v.seq, "
-                        + "v.revision, v.at, v.content " + archived
+                        + "v.revision, v.at, v.content, v.op, v.op = 'ARCHIVE' OR v.cause = 'RESTORE' AS by_restore, g.restore_seq, g.imported " + archived
                         + " ORDER BY v.at DESC, v.id DESC LIMIT :limit OFFSET :offset")
                 .param("l", scope.ledgerId()).param("types", names).param("fs", budgets).param("limit", size)
                 .param("offset", (long) page * size)
@@ -185,7 +207,9 @@ public class RecordHistory {
                     return new ArchivedRecord(type.name(), row.getLong("record_id"), row.getInt("seq"),
                             row.getLong("revision"), row.getTimestamp("at").toInstant(),
                             RecordLabel.of(type, map(row.getString("content"))),
-                            type == RecordType.FAMILY_RECORD ? row.getLong("ledger_id") : null);
+                            type == RecordType.FAMILY_RECORD ? row.getLong("ledger_id") : null,
+                            row.getString("op"), row.getBoolean("by_restore"), row.getInt("restore_seq"),
+                            row.getBoolean("imported") ? Boolean.TRUE : null);
                 }).list();
         return new ArchivedPage(content, page, size, total, Math.toIntExact((total + size - 1) / size));
     }

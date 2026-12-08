@@ -653,6 +653,9 @@ class RestoreVersionApiTests extends FamilyApiTest {
         assertThat(all.get("size").asInt()).isEqualTo(50);
         all.get("content").forEach(i -> assertThat(i.get("revision").asLong()).isEqualTo(r));
         assertThat(all.get("content").get(2).get("seq").asInt()).isEqualTo(2);
+        all.get("content").forEach(i -> assertThat(i.get("op").asText()).isEqualTo("ARCHIVE"));
+        all.get("content").forEach(i -> assertThat(i.get("byRestore").asBoolean()).isTrue());
+        assertThat(all.get("content").get(2).get("restoreSeq").asInt()).isEqualTo(1);
         assertThat(Answers.mentions(all, "a memo never shown")).isFalse();
 
         JsonNode first = archived(user, "?size=2");
@@ -680,6 +683,77 @@ class RestoreVersionApiTests extends FamilyApiTest {
         restore(user, "COUNTERPARTY", shop, 1);
         assertThat(archivedItems(archived(user, ""))).containsExactly("ACCOUNT " + account + " account Later",
                 "ENTRY " + entry + " entry of 2026-09-12, 8.00 EUR");
+    }
+
+    private static JsonNode item(JsonNode page, String type, long id) {
+        for (JsonNode i : page.get("content")) {
+            if (i.get("type").asText().equals(type) && i.get("id").asLong() == id) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    /** D-1531: an entry its user deleted is listed (op DELETE, the version to restore to), comes back, leaves the list. */
+    @Test
+    void aDeletedEntryIsListedRestoredByItsVersionAndLeavesTheList() throws IOException {
+        String user = fresh();
+        JsonNode entry = newExpense(user, "2026-09-10", "5.00", null, "one");
+        long id = entry.get("id").asLong();
+        JsonNode edited = editEntry(user, entry, "two");
+        assertThat(delete(user, "/api/entries/" + id + "?version=" + edited.get("version").asLong()))
+                .hasStatus(HttpStatus.NO_CONTENT);
+
+        JsonNode listed = item(archived(user, "?type=ENTRY"), "ENTRY", id);
+        assertThat(listed).isNotNull();
+        assertThat(listed.get("op").asText()).isEqualTo("DELETE");
+        assertThat(listed.get("byRestore").asBoolean()).isFalse();
+        assertThat(listed.get("seq").asInt()).isEqualTo(3);
+        assertThat(listed.get("restoreSeq").asInt()).isEqualTo(2);
+        assertThat(listed.has("imported")).isFalse();
+        assertThat(listed.has("ledgerId")).isFalse();
+        assertThat(listed.get("label").asText()).isEqualTo("entry of 2026-09-20, 7.25 EUR");
+        // Another user sees nothing of it.
+        String other = fresh();
+        assertThat(archived(other, "").get("total").asLong()).isZero();
+        assertThat(post(other, path("ENTRY", id, 2) + "/restore-preview", "{}")).hasStatus(HttpStatus.NOT_FOUND);
+
+        JsonNode result = restore(user, "ENTRY", id, listed.get("restoreSeq").asInt());
+
+        assertThat(result.get("counts").get("RETURNED").asInt()).isOne();
+        assertThat(ok(get(user, "/api/entries/" + id)).get("memo").asText()).isEqualTo("two");
+        assertThat(item(archived(user, ""), "ENTRY", id)).isNull();
+    }
+
+    /** D-1531: the system's own deletes, such as a starter category merged into a new family budget's, aren't listed. */
+    @Test
+    void aCategoryMergedIntoANewFamilyBudgetIsNotListed() throws IOException {
+        String user = fresh();
+        newExpense(user, "2026-09-02", "12.50", null, "Market");
+        newFamily(user, """
+                {"name": "Home", "baseCurrency": "EUR", "displayName": "Me", "startDate": "2026-09-01",
+                 "categoryIds": [%d]}""".formatted(categoryId(user, "GROCERIES")));
+        assertThat(count("SELECT count(*) FROM record_version WHERE ledger_id = ? AND record_type = 'CATEGORY' "
+                + "AND op = 'DELETE' AND cause = 'MERGE'", ledgerOf(user))).as("the merge's DELETE versions").isPositive();
+
+        assertThat(archived(user, "").get("total").asLong()).isZero();
+    }
+
+    /** D-1532: a deleted entry that came from the Excel import is marked imported. */
+    @Test
+    void aDeletedImportedEntryIsMarkedImported() throws IOException {
+        String user = fresh();
+        long ledger = ledgerOf(user);
+        assertThat(importWorkbook(user, personalRows(), "false")).hasStatus(HttpStatus.OK);
+        long id = jdbc.sql("SELECT min(id) FROM journal_entry WHERE ledger_id = ? AND external_ref LIKE 'xls:%'")
+                .param(ledger).query(Long.class).single();
+        long version = ok(get(user, "/api/entries/" + id)).get("version").asLong();
+        assertThat(delete(user, "/api/entries/" + id + "?version=" + version)).hasStatus(HttpStatus.NO_CONTENT);
+
+        JsonNode listed = item(archived(user, "?type=ENTRY"), "ENTRY", id);
+        assertThat(listed).isNotNull();
+        assertThat(listed.get("op").asText()).isEqualTo("DELETE");
+        assertThat(listed.get("imported").asBoolean()).isTrue();
     }
 
     @Test

@@ -32,16 +32,20 @@ class ArchivedListStatementsApiTests extends LedgerApiTest {
         return user;
     }
 
-    /** {@code n} ARCHIVE versions of records with no row, in the ledger. */
+    /**
+     * {@code n} records with no row, in the ledger: each a CREATE version (seq 1, the one to restore to, D-1531) and
+     * then a removing one (seq 2), DELETE for odd records and ARCHIVE for even ones.
+     */
     private void archived(long ledger, String type, int n) {
         rawSql("""
                 INSERT INTO record_version (ledger_id, record_type, record_id, seq, revision, op, content, content_hash,
                                             content_ver, actor_kind, actor_member, cause)
-                SELECT ?, ?, 9000000000 + g, 1, (SELECT revision FROM ledger WHERE id = ?), 'ARCHIVE',
+                SELECT ?, ?, 9000000000 + g, s, (SELECT revision FROM ledger WHERE id = ?),
+                       CASE WHEN s = 1 THEN 'CREATE' WHEN g % 2 = 1 THEN 'DELETE' ELSE 'ARCHIVE' END,
                        CAST('{"name": "gone", "type": "EXPENSE", "date": "2026-09-10", "amount": "1.00",
-                              "currency": "EUR", "deleted": true}' AS jsonb), sha256(convert_to('gone', 'UTF8')), 1,
-                       'SYSTEM', NULL, 'RESTORE'
-                FROM generate_series(1, ?) g""", ledger, type, ledger, n);
+                              "currency": "EUR", "deleted": true, "externalRef": "xls:1"}' AS jsonb),
+                       sha256(convert_to('gone', 'UTF8')), 1, 'SYSTEM', NULL, 'RESTORE'
+                FROM generate_series(1, ?) g CROSS JOIN generate_series(1, 2) s""", ledger, type, ledger, n);
     }
 
     private int statements(String user, int n) throws IOException {

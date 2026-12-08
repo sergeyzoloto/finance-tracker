@@ -2625,3 +2625,15 @@ gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint chan
   acceptance once, with `acceptanceOn` right after the budget is created, and pass it to `catchUp`, which with it on
   requires the pending summary to answer 200 (18 and 19 use `acceptanceOn` too; 19's two preparatory Accepts are
   `catchUp`, the restore's banner stays under test).
+
+### 16.12 CI-FIX-1: the random run's fingerprint after D-1499 = B (2026-12-08)
+
+- D-1525 (Claude's) `FamilyRecordRandomTests` (and `FamilyRecordRandomAcceptingTests`, which inherits it) failed in
+  CI at scale 1.0 after HIST-5e. Seed 20260930's 14th book restore was refused at 89b64a7 with FAMILY_INVALID_TARGET
+  ("your side is in RUB and the settlement in EUR"), the restorer's own side in another currency, which D-1499 = B
+  sends to "paid later"; since HIST-5e it goes through. Every later step meets that ledger, so every count after it
+  moves; no other refusal changed (the two FAMILY_SIDE_PLACED ones stay). The fingerprint is updated by hand (the
+  test has no generator) with the earlier one kept in its comment.
+- D-1526 (Claude's) A task that changes restore, posting or family-record rules runs CI's Maven tests at full
+  volume (locally `./mvnw -B clean verify`, scale 1.0) before it reports green; written into `CLAUDE.md` (QA) and the /team
+  command's step 4.

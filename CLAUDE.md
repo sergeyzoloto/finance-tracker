@@ -59,6 +59,7 @@ The end-to-end suite is `e2e/` (Playwright; `e2e/README.md`).
 - Every stage that changes behaviour adds or updates specs in `e2e/`, in place of manual scenarios in its checklist.
 - Every task's report includes a local run (`cd e2e && npm run e2e:local`) with its summary, and names what couldn't be automated, with the reason.
 - The guards (`cd e2e && npm run test:guards`) run alone, after `e2e:local`, never while it runs; the report gives both summaries.
+- (D-1526) A task that changes restore, posting or family-record rules runs CI's Maven tests at full volume (locally `cd backend && ./mvnw -B clean verify`, scale 1.0; CI's own line is in `.github/workflows/ci.yml`) before it reports green; the quick tier (scale 0.1) misses the random tests' seeded fingerprints.
 - A spec loads the demo only through `loadDemoData(page)` of `e2e/fixtures.ts` (a guard in `e2e/lib/spec-hygiene.test.ts` fails on any other line that names the button).
 - The agent never runs the prod project (`npm run e2e:prod`, or Playwright with a `prod` project, in any form) and never reads, creates, lists or changes `~/.config/finance-tracker/` or the credentials file in it.
 

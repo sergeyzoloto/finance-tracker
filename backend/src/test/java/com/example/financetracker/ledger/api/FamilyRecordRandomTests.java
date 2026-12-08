@@ -429,17 +429,23 @@ class FamilyRecordRandomTests extends LedgerApiTest {
         // before it were create 70, income 28, change 36, payment 20, delete 31, split rule 6, settle 25, settlement
         // change 13, settlement delete 5, locked 6, in USD 30, in RUB 17, from another currency 36, refund 17, with 67
         // records and 20 settlements left.
+        // Since HIST-5e (D-1499 = B) the seed's 14th restore, once refused (the restorer's own side in RUB, the
+        // settlement in EUR), goes through and its side goes to "paid later"; every later step meets that ledger. The
+        // counts before it were create 62, income 26, change 41, payment 23, delete 26, split rule 11, settle 29,
+        // settlement change 12, settlement delete 8, locked 2, in USD 35, in RUB 10, from another currency 38,
+        // refund 15, book snapshot 22, restore 29, restore refused 3, undo 9, with 35 records and 14 settlements left
+        // (CI-FIX-1, D-1525).
         assertThat(done).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(Map.entry("create", 62),
-                Map.entry("income", 26), Map.entry("change", 41), Map.entry("payment", 23), Map.entry("delete", 26),
-                Map.entry("split rule", 11), Map.entry("settle", 29), Map.entry("settlement change", 12),
+                Map.entry("income", 23), Map.entry("change", 39), Map.entry("payment", 25), Map.entry("delete", 28),
+                Map.entry("split rule", 10), Map.entry("settle", 30), Map.entry("settlement change", 13),
                 Map.entry("settlement delete", 8), Map.entry("locked", 2), Map.entry("in USD", 35),
-                Map.entry("in RUB", 10), Map.entry("from another currency", 38), Map.entry("refund", 15),
-                Map.entry("book snapshot", 22), Map.entry("restore", 29), Map.entry("restore refused", 3),
-                Map.entry("undo", 9)));
-        assertThat(live).hasSize(35);
+                Map.entry("in RUB", 9), Map.entry("from another currency", 36), Map.entry("refund", 15),
+                Map.entry("book snapshot", 23), Map.entry("restore", 28), Map.entry("restore refused", 2),
+                Map.entry("undo", 8)));
+        assertThat(live).hasSize(29);
         assertThat(live.values()).extracting(Live::currency).contains("EUR", "USD", "RUB");
         assertThat(live.values()).filteredOn(record -> record.type().equals("INCOME")).isNotEmpty();
-        assertThat(settlements).hasSize(14);
+        assertThat(settlements).hasSize(16);
         assertThat(settlements.values()).extracting(Settlement::currency).contains("EUR", "USD");
     }
 

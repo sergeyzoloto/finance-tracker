@@ -3,6 +3,26 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-08 · CI-FIX-1: random-run expectations after D-1499 = B; tasks run CI's Maven command (D-1525, D-1526)
+
+Committed as `test(history): random-run expectations after D-1499 = B; tasks run CI's Maven command (CI-FIX-1, D-1525–D-1526)`, the commit that adds this entry.
+
+**Changes**
+- D-1525: `FamilyRecordRandomTests` (and `FamilyRecordRandomAcceptingTests`, which inherits from it) failed in CI run 47936504085 at scale 1.0 after HIST-5e. The test was run with a temporary print of each restore's blockers, at `89b64a7` and at HEAD. At `89b64a7`, seed 20260930's restore of snapshot 14 was refused with `FAMILY_INVALID_TARGET` ("your side is in RUB and the settlement in EUR"). That is the restorer's own foreign-currency side, which D-1499 = B now sends to "paid later". At HEAD the restore goes through. The two `FAMILY_SIDE_PLACED` refusals are unchanged. Every later step meets a different ledger, so all the counts after that restore move ("in RUB" was already expected: 10 became 9, so it is not a new kind). The fingerprint was updated by hand (the test has no generator): the map, 29 records left, 16 settlements left. The old values are kept in the comment.
+- D-1526: `CLAUDE.md` (QA) and `.claude/commands/team.md` step 4 now say that a task changing restore, posting or family-record rules runs CI's Maven tests at full volume (locally `./mvnw -B clean verify`, scale 1.0) before it reports green.
+- ADR 0006 has a new section 16.12.
+
+**Verified**
+- `cd backend && ./mvnw -B test -Dtest=FamilyRecordRandomTests,FamilyRecordRandomAcceptingTests -Dtests.random.scale=1.0`: exit 0, `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS.
+- CI-equivalent, `cd backend && ./mvnw -B clean verify -Dsurefire.runOrder=random -Dsurefire.runOrder.random.seed=224` (CI's seed, scale 1.0): exit 0, `Tests run: 1184, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 1287 s.
+- Quick tier, `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1`: exit 0, `Tests run: 1184, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS, 567 s.
+- The review's comment-only fixes to the test were made while these runs were going. The assertions are unchanged.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0.
+- No e2e run: no app code changed.
+
+**Open**
+- None.
+
 ## 2026-12-07 · ACC-E2E: the e2e suite and the guards pass with family acceptance off and on (D-1519 to D-1524)
 
 Committed as `test(e2e): the suite and the guards pass with family acceptance off and on (ACC-E2E, D-1519–D-1524)`, the commit that adds this entry.

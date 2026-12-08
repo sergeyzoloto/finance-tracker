@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-08 · OPS-DOC-1: the HIST-5 deploy and acceptance on recorded, the runbook's deploy flow on main, the apex spec's setting (D-1527 to D-1530)
+
+Committed as `docs(deploy): record the HIST-5 deploy and acceptance on, the deploy flow on main, the apex spec's setting (OPS-DOC-1, D-1527–D-1530)`, the commit that adds this entry.
+
+**Changes**
+- `deploy/RUNBOOK.md`, "Deployed revisions": the HIST-5 deploy of `c9a2610` (`17d584f` to `c9a2610`, V27, numbers the same, HIST-5 checks as expected, 141 lines, dumps and restore tests PASS, the suite passed; `finish` ran twice, the first finish-failed on the family numbers because of a family budget created on a test account during the deploy window, deleted, the second passed) and the acceptance-on row (2026-12-08T09:23:21Z, pre-check 0/0/0, `Family acceptance: on`, `verify HIST-5` OK at 13:13Z). "Production now": a new block, acceptance ON; the HIST-4 block's current-state bullets marked superseded.
+- D-1527 (owner): the code is deployed first with acceptance off, then `deploy.sh acceptance on` runs as a separate step the same day. The "Family acceptance (HIST-3)" section marks the "turn on" stage done.
+- D-1528: the apex spec (`e2e/specs/15-apex.spec.ts`, 3 tests) skips unless `E2E_APEX_LIVE=1`. It ran (3 passed) only in HIST-1's production run of 2026-11-18, whose checklist set the variable; HIST-2 to HIST-5 used the generic step 3 command without it. Step 3's command now sets it; the spec is unchanged. The runbook says the snapshots and acceptance specs never run in production (D-1149), so a check by hand covers them.
+- D-1529: step 1 is a laptop check of `main` (a fast-forward pull, a clean tree, HEAD the commit to deploy); no merge of `feature/family-budget`, also in "Deploy a release whose only change is a migration". Step 3 runs from `main` with HEAD the deployed commit, never a detached checkout.
+- D-1530: checks by hand with a test account in production come only after `finish` (new step 5); `.claude/rules/deploy.md` rule 4 says the same and carries D-1528 and D-1529.
+- With two new rows the 2026-11-16 rows fall outside the newest twelve; they stay, because other rows and sections refer to them (D-1449 allows it).
+- ADR 0006, section 16.13. CI: all three `setup-java` steps already had `cache: maven`, no change.
+
+**Verified**
+- `deploy/tests/runbook-test.sh`: exit 0, `runbook-test: all passed`.
+- `deploy/tests/run.sh`: exit 0, `172 passed, 0 failed, of 172 cases`.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `check-forbidden-names: no hit (tree).`
+- No backend, frontend or e2e run: no code or e2e configuration changed. No production e2e.
+
+**Open**
+- The next production run with `E2E_APEX_LIVE=1` shows whether the apex spec passes again.
+
 ## 2026-12-08 · CI-FIX-1: random-run expectations after D-1499 = B; tasks run CI's Maven command (D-1525, D-1526)
 
 Committed as `test(history): random-run expectations after D-1499 = B; tasks run CI's Maven command (CI-FIX-1, D-1525–D-1526)`, the commit that adds this entry.

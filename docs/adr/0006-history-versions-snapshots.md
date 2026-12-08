@@ -2637,3 +2637,18 @@ gave it; section 16.0 had marked D-1460 unused). Frontend only: no endpoint chan
 - D-1526 (Claude's) A task that changes restore, posting or family-record rules runs CI's Maven tests at full
   volume (locally `./mvnw -B clean verify`, scale 1.0) before it reports green; written into `CLAUDE.md` (QA) and the /team
   command's step 4.
+
+### 16.13 OPS-DOC-1: the HIST-5 deploy, acceptance on, the deploy flow (2026-12-08)
+
+- D-1527 (owner) Deploy order: the code first with acceptance off (`deploy.sh run`, the suite, `finish`), then
+  `deploy.sh acceptance on` as a separate step the same day. Done so for HIST-5: the deploy, then ACC-ON at
+  2026-12-08T09:23:21Z.
+- D-1528 (Claude's) The apex spec's skip is `E2E_APEX_LIVE` (spec 15's `beforeEach`, D-980). The variable is kept (no
+  e2e change) and set in the runbook's step 3 command. It ran (3 passed) only in HIST-1's run of 2026-11-18, and was
+  skipped since.
+- D-1529 (Claude's) A deploy's step 1 is a laptop check of `main` (only a fast-forward pull) (no feature branch); step 3 runs from
+  `main`, HEAD the deployed commit, never a detached checkout.
+- D-1530 (Claude's) Checks by hand on a test account in production come only after `finish` passed (the runbook's
+  step 5 of a deploy).
+- Note: CI's three `setup-java` steps (two in `ci.yml`, one in `ci-ubuntu-26.yml`) already have `cache: maven`; no
+  change (the 429 came anyway, on a cache miss or a first fetch).

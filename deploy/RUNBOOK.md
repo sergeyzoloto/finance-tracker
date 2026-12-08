@@ -1331,6 +1331,8 @@ prints a row's text (no pipe character in it).
 
 | Date | Commit the images were built from | What |
 | --- | --- | --- |
+| 2026-12-08 | `c9a2610e47fee8b5aaeb575d25607ee861e7f603` (test(history): random-run expectations after D-1499 = B; tasks run CI's Maven command (CI-FIX-1, D-1525–D-1526)); the images not changed | **Not a deploy: ACC-ON.** `deploy/deploy.sh acceptance on` at 2026-12-08T09:23:21Z, after HIST-5's deploy and its `finish` (D-1527). Its pre-check: `acceptance members=0 links=0 pending=0`. The api logged `Family acceptance: on`. `verify HIST-5` at 13:13Z: OK. The way back is `deploy/deploy.sh acceptance off`, which needs pending 0. |
+| 2026-12-08 | `c9a2610e47fee8b5aaeb575d25607ee861e7f603` (test(history): random-run expectations after D-1499 = B; tasks run CI's Maven command (CI-FIX-1, D-1525–D-1526)), the stage HIST-5 | HIST-5, one deploy over `17d584f` to `c9a2610`, **Flyway V27**, the switch on, acceptance **off** during the deploy (D-1527). Recorded by OPS-DOC-1 from `finish`'s final summary. `deploy.sh run`: the numbers the same before and after; the stage's checks (HIST-5, 141 lines) as expected; the before and after dumps, each restore test PASS. Image digests, run folder and times of the steps: not recorded here. Step 3, `e2e:prod`: Result: PASSED; apex skipped (no `E2E_APEX_LIVE=1`, D-1528); other skipped specs not recorded here. **`finish` ran twice.** The first ended `finish-failed` on the family numbers: the owner had created a family budget on his test account during the deploy window. It was deleted, and the second `finish` passed (browser checks and smoke test yes); `last-good` names `c9a2610` by `finish`. |
 | 2026-12-02 | `17d584fd6c97366ea875f1992328e98ac38bc75e` (docs: shrink the runbook, archive deployed stages' checklists and old history, D-1447–D-1449), the batch HIST-4; both images new | HIST-4, one deploy over `b66115f1d88989a8c2beb44a46c700d18b909022`: the 21 commits `b9c581c` to `17d584f`, **five migrations, V22 to V26** (D-1450), the switch on, acceptance **off** (`FAMILY_ACCEPTANCE_ENABLED` absent). Recorded by the next batch's first commit from the owner's pasted output. **Pre-flight** (19:15Z): no scheduled shutdown, no reboot required, Docker 29.10.0, `last-good` `b66115f`. CI #212 on `17d584f`: 5 check runs, all success. Read-only pre-checks: entries without kind 0, of them without a version 0; versions V26 attributes to the importer 0, records not drifted yet 136 (ledger 229). **`deploy.sh run`**, run folder `/var/lib/finance-deploy/runs/2026-12-02T192103Z-17d584f`. Steps 1.1 to 3.7 passed: pages 5 of 5, build cache pruned 243MB. Flyway applied them in one start, 19:23:36Z to 19:23:37Z: `Successfully applied 5 migrations to schema "app", now at version v26 (execution time 00:00.076s)`; api `Started FinanceTrackerApplication in 8.596 seconds` at 19:23:40Z; `Family ledgers (D-25): on`; `Family acceptance: off`. Steps 4.1 and 4.2 passed. **Step 4.3 stopped the run** ("the numbers differ from preflight's"): `record_versions` 20993 to 21129 (+136), the versions the history baseline job writes at the new image's first start for the 136 family records an import created without a history version (D-1412). No other number changed apart from four new keys at 0 (`snapshots`, `snapshot_ledgers`, `restore_runs`, `restore_items`). The read-only count afterwards: 0 and 0. Judged harmless, no rollback (D-1451). Steps 4.4, 4.5, 4.6 and the summary were not reached by the script; `finish` was not run (D-1452). **By hand:** `verify HIST-4` (19:26:31Z) printed one difference, line `1c1` (expected Flyway 24, got `26 import stamp versions to the importer true`), every other line of the stage's checks matching (D-1453). Dumps, restore tests PASS: before (B1) `finance-2026-12-02T1921Z.dump`, 6338623 bytes, SHA-256 `c85c9cffd96a3563ea0f07856e1de75888f16a9bfc040f0835b1ae383c1924f8`, preserved in the run folder, migration 21, tables 26; after `finance-2026-12-02T1928Z.dump`, 6359861 bytes, SHA-256 not recorded, migration 26, tables 30, `record_versions` 21129, entries 43464, `family_records` 12771, notifications 3. `e2e:prod` 19:29:36Z to 19:35:06Z from `17d584f`, clean tree, `E2E_FAMILY` on: PASSED; skipped `new-family`, `apex`, `new-account`, `acceptance`; cleanup passed for both accounts; password search 0 hits; artifacts `prod-20261202T192936Z`. **`deploy.sh adopt`**, run folder `/var/lib/finance-deploy/runs/2026-12-02T193646Z-adopt-17d584f`: `17d584f` recorded as the last good deploy at 2026-12-02T19:37:19Z (before it `b66115f`, the last run `failed`). Images: api `sha256:c8a7f9e19b159dc756fa0cff9763a065da857c92de36eb2bdce3e25192eb0707` (content `sha256:32c24458bfebc1f39703053bb36905550392c9a8599d6db1c0ae75b319ab2c09`), web `sha256:d9ac1b816171e66ec808d4b417b0fc6355eb8e9f94a4178c7b13085097485748` (content `sha256:ce379a5a3b2a17c71f44558e4a300d95b2050470b36a41b9c6cfcc9eabc17bd5`). |
 | 2026-12-02 | `b66115f1d88989a8c2beb44a46c700d18b909022`; the database: November 2026 imported by both participants | **Not a deploy: step 12's fourth run on b66115f**, [step 12](#12-monthly-import-two-participants), `export-2026-12-02`, **Import up to 2026-11-30** for both, by [its figures](#step-12s-figures-2026-11-30). The owner: 39 created, 0 updated, check Passed. The partner, after deleting their record of Excel ID 12874 in the app (D-1445): 137 created, 5 updated, check Passed. Integrity `[]`. `verify HIST-3` OK before (15:25Z) and after (16:49Z): entries 43029 to 43464, family_records 12635 to 12771. Dumps, all restore tests PASS: B1 `finance-2026-12-02T1638Z.dump` (6283724 bytes), B2 `finance-2026-12-02T1642Z.dump` (6297034 bytes), B3 `finance-2026-12-02T1647Z.dump` (6338607 bytes). e2e:prod 16:53:31Z to 16:58:32Z from b66115f, clean tree, `E2E_FAMILY` on: PASSED; new-family, apex and new-account skipped; cleanup passed for both accounts; password search 0 hits. D-1412 (family records created by the import have an import reference without a history version) was accepted for this run, not worked around; V26 repairs it at the HIST-4 deploy. The HIST-4 batch deploys after this import (the deploy freeze ends with it). |
 | 2026-11-25 | `b66115f1d88989a8c2beb44a46c700d18b909022` (test: keep the shared test database under its connection limit in any class order), the batch HIST-3 parts 1 to 4: 4d3067e (docs), c99e972 (V21 counters and the acceptance switch), 5eab7d9 (deferred family posting and the author rule), 2dba22b (the Accept action, the pending summary, the integrity report), 14e6f3e (the acceptance switch, the stage checks, the reconcile, D-1173's dry run note); stage HIST-3; **migration V21 (family record counters)**; dark: acceptance **off**, no UI. Not deployed: 14e6f3e itself. CI run 195 failed on 2026-11-24 with "too many clients already" (seed 195), so the deploy refused at its step 1.5; b66115f (D-1182: max_connections 300 for the shared test database) turned CI green (run 196) and was deployed instead. Deploy 2026-11-25 06:46Z to 06:50Z by run folder `2026-11-25T064628Z-b66115f`; the server had rebooted at 04:00Z before it. Before: dump `finance-2026-11-25T0646Z.dump` 6279550 bytes, SHA-256 `bc71ca7a652c021a8fa6fc192c093cd09e114eae893debe9c1a73096bc8b419c`, restore PASS, migration 20. After: dump `finance-2026-11-25T0650Z.dump` 6282538 bytes, SHA-256 `add272adbeb31f808e43e8751177aa8939972e0e27ed7a82a9b49ddbf6283a62`, restore PASS, migration 21. Flyway V21 applied in 79 ms; api started in 7.991 s; "Family ledgers (D-25): on"; "Family acceptance: off". Numbers the same before and after: `family_records=12635`, `family_links=36430`, `record_versions=20815`, `family_journal=12648`, `family_shares=24000`. HIST-3 stage checks as expected (68 lines). e2e:prod 2026-11-25T06:53Z to 06:58Z PASSED (e2e-a and e2e-b deleted, password search 0 hits; new-family, new-account and apex skipped). Finish passed at 07:00:38Z and 07:00:40Z, pages 5 of 5, family numbers as before. Images: api `sha256:74c245018b3c9e7f145d6911e621e24fa3d97202b0ef0b1ce0740ac2923af2be`, web `sha256:bbcc6d21f81dadebf2f461114f0466744a4551ea5b54d573bfd12b445be67653`. No manual browser checks: D-1183. Recorded by the HIST-3 part 5 commits (D-1183, D-1182). |
@@ -1354,12 +1356,18 @@ Older rows, but those a section above or below refers to: [the archive](../docs/
 
 ### Production now
 
-**Added by the record of the HIST-4 deploy (2026-12-02):** the app runs `17d584fd6c97366ea875f1992328e98ac38bc75e` (the batch HIST-4), Flyway **V26**, the family switch on, acceptance **off**. `last-good` names it since 2026-12-02T19:37:19Z **by `deploy.sh adopt`** (D-1452), api image `sha256:c8a7f9e1…` and web image `sha256:d9ac1b81…` (full values in the row of 2026-12-02). Both members' histories are imported up to 2026-11-30.
+**Added by OPS-DOC-1 (2026-12-08):** the app runs `c9a2610e47fee8b5aaeb575d25607ee861e7f603` (HIST-5), Flyway **V27**, the family switch on, family acceptance **ON** since 2026-12-08T09:23:21Z (the way back: `deploy/deploy.sh acceptance off`, which needs pending 0). `last-good` names `c9a2610` by `finish`; `verify HIST-5` OK at 13:13Z (both rows of 2026-12-08).
 
-- **Rollback.** The next deploy's rollback target is `17d584fd6c97366ea875f1992328e98ac38bc75e`: going back to it has no condition of its own for V25, since V25 and V26 are applied. Going back below it is another matter: `rollback.sh` refuses a target below V25 while a `FAMILY_RESTORED` notification exists (none could exist before this deploy), and the way below V22 is the dump taken before this deploy, `finance-2026-12-02T1921Z.dump`, preserved in the run folder `2026-12-02T192103Z-17d584f` (D-1450). Going below V26 and upgrading again may need [V26 by hand](#re-running-v26-by-hand-after-a-rollback-below-it-hist-4-round-e-3-d-1428-2026-12-01).
-- **`verify HIST-4` prints one known difference until the next deploy** (D-1453): the server's clone is at `17d584f`, whose `HIST-4.expected` expects Flyway 24 while production is at 26. The repository's file is corrected.
-- **The next step 12** runs on `17d584f` with `verify HIST-4` (12.1, 12.10, 12.11), and is rehearsed first on production's code of that day (D-220). This bullet replaces the older "next step 12" bullets, now in [the archive](../docs/runbook-archive/production-now-to-2026-11-17.md#production-now).
-- **Step 4.3 and `record_versions` (D-1455):** built after this deploy. A `run` executes the script the clone had before its merge, so it takes effect from the deploy after the one that brings it.
+- **Rollback.** The next deploy's rollback target is `c9a2610`. Turn acceptance off before any rollback to an image older than V21, as [Family acceptance (HIST-3)](#family-acceptance-hist-3) says. Going below V25 is refused while a
+  `FAMILY_RESTORED` notification exists (HIST-5's restores can create them now), and the way below V22 is the
+  preserved dump `finance-2026-12-02T1921Z.dump` (the HIST-4 block's Rollback bullet, below in this section).
+
+**Added by the record of the HIST-4 deploy (2026-12-02), superseded where it states current state by OPS-DOC-1's block above:** the app ran `17d584fd6c97366ea875f1992328e98ac38bc75e` (the batch HIST-4), Flyway **V26**, the family switch on, acceptance **off**. `last-good` names it since 2026-12-02T19:37:19Z **by `deploy.sh adopt`** (D-1452), api image `sha256:c8a7f9e1…` and web image `sha256:d9ac1b81…` (full values in the row of 2026-12-02). Both members' histories are imported up to 2026-11-30.
+
+- (Superseded 2026-12-08: the target is now `c9a2610`, see OPS-DOC-1's block.) **Rollback.** The next deploy's rollback target is `17d584fd6c97366ea875f1992328e98ac38bc75e`: going back to it has no condition of its own for V25, since V25 and V26 are applied. Going back below it is another matter: `rollback.sh` refuses a target below V25 while a `FAMILY_RESTORED` notification exists (none could exist before this deploy), and the way below V22 is the dump taken before this deploy, `finance-2026-12-02T1921Z.dump`, preserved in the run folder `2026-12-02T192103Z-17d584f` (D-1450). Going below V26 and upgrading again may need [V26 by hand](#re-running-v26-by-hand-after-a-rollback-below-it-hist-4-round-e-3-d-1428-2026-12-01).
+- (Superseded 2026-12-08: HIST-5 is deployed; `verify HIST-5` OK.) **`verify HIST-4` prints one known difference until the next deploy** (D-1453): the server's clone is at `17d584f`, whose `HIST-4.expected` expects Flyway 24 while production is at 26. The repository's file is corrected.
+- (Superseded 2026-12-08: production runs `c9a2610`; the next step 12 runs on production's code of its day.) **The next step 12** runs on `17d584f` with `verify HIST-4` (12.1, 12.10, 12.11), and is rehearsed first on production's code of that day (D-220). This bullet replaces the older "next step 12" bullets, now in [the archive](../docs/runbook-archive/production-now-to-2026-11-17.md#production-now).
+- (Superseded 2026-12-08: it took effect from HIST-5's deploy.) **Step 4.3 and `record_versions` (D-1455):** built after this deploy. A `run` executes the script the clone had before its merge, so it takes effect from the deploy after the one that brings it.
 
 **Added by the maintenance package's first commit (after HIST-1's deploy; D-1072 onwards):** the app runs `2ba4902` (HIST-1, M; V19), `last-good` naming `2ba4902` **by `deploy.sh adopt`**, not by `finish` (`run` ended `failed` at step 4.6, the restore test racing the baseline job: 20,815 against 11,992 `record_versions`, D-1073; `finish` refuses a failed run; after `adopt`, `verify HIST-1` OK). Flyway V19; the baseline wrote 20,815 versions in 16,837 ms; "CI on Ubuntu 26.04" #43 success; the rollback drill (`rollback.sh d44df66…`) was refused at its confirmation prompt, as meant. The rollback state is `rollback.sh d44df66…`, unconditional (images only; V19 stays and the previous image ignores it, D-1040). Deployed 2026-11-18 (`run` folder `2026-11-18T205317Z-2ba4902`, `adopt` 21:14:33Z, `verify HIST-1` OK 21:15:31Z), api image `sha256:c1c997e4…` and web image `sha256:30335a5a…` (full values and the dumps' SHA-256s in HIST-1's row of "Deployed revisions"). **After a failed `run`, `adopt` first, then `verify`** (D-1073).
 
@@ -1608,21 +1616,21 @@ Each stage's deploy checklist (CLAUDE.md, "Deploy checklists") names the commit 
 the end-to-end suite in place of browser checks and a smoke test by hand (step 3), naming anything it couldn't
 automate. The stage's `deploy/checks/<stage>.sql` and `<stage>.expected` are in the commit.
 
-**1. On the laptop: merge and push.**
+**1. On the laptop: check main.** It changes nothing on the server or on GitHub (the pull only fast-forwards the
+laptop's `main`); the owner works on `main` only (D-1529), and CI starts with his push of `main`:
 
 ```bash
 # On the laptop
-cd ~/dev/finance-tracker && git checkout main && git merge --ff-only feature/family-budget && git push origin main feature/family-budget
-git log -1 --format='%H %s'
+cd ~/dev/finance-tracker && git checkout main && git pull --ff-only && test -z "$(git status --porcelain)" && git --no-pager log -1 --format='%H %s' && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" && echo HEAD-IS-ORIGIN-MAIN
 ```
 
-You should see the push, then the commit to deploy, in full, as the checklist names it. CI starts with the push;
-`deploy.sh` waits for it, up to 20 minutes, so there's no need to wait here. If the merge says `Not possible to
-fast-forward`, stop: `main` has commits the release doesn't.
+You should see: on `main`, the pull fast-forwarded or `Already up to date.`, then HEAD's hash and subject, the hash
+being the commit the checklist names, then `HEAD-IS-ORIGIN-MAIN`. A failing test (a dirty tree, HEAD not
+`origin/main`) prints nothing and ends the chain: no `HEAD-IS-ORIGIN-MAIN`. Then, or if the hash isn't the
+checklist's, stop and ask. `deploy.sh` waits for CI, up to 20 minutes, so there's no need to wait here.
 
-Merges into `main` are fast-forwards made here, on the laptop (D-57), never a pull request merged on GitHub: its
-merge commit is a commit no checklist could name before it existed. `run` deploys only `origin/main` exactly, so
-`main` moves on only once the commit the checklist names is deployed.
+`run` deploys only `origin/main` exactly, so the commit the checklist names must be `origin/main` when it runs. No
+pull request is merged on GitHub (D-57): its merge commit is a commit no checklist could name before it existed.
 
 **2. On the server: the deploy.** In a root shell on the server with a terminal (a plain `ssh root@2.28.108.199`):
 the confirmation is read from the terminal. Paste this block alone, and type each answer after its question: since
@@ -1662,26 +1670,34 @@ It prints each step under a `==` heading:
 | 5 | The summary | the text for [Deployed revisions](#deployed-revisions), then `Left for you: …` |
 
 **3. The browser checks and the smoke test: the end-to-end suite** (QA-1, D-51; [e2e/README.md](../e2e/README.md)).
-Since QA-1 they are `npm run e2e:prod`, on the laptop, from a clean checkout of the deployed commit, with the
-family switch as it is after the deploy (`on` or `off`); type `E2E PROD` at its question:
+Since QA-1 they are `npm run e2e:prod`, on the laptop, from `main` at the deployed commit (D-1529), with the family
+switch as it is after the deploy (`on` or `off`); type `E2E PROD` at its question:
 
 ```bash
 # On the laptop
-cd ~/dev/finance-tracker && git checkout <the deployed commit> && git status --short && cd e2e && nvm use && npm ci && E2E_FAMILY=<on|off> npm run e2e:prod
+cd ~/dev/finance-tracker && git checkout main && test -z "$(git status --porcelain)" && test "$(git rev-parse HEAD)" = <the deployed commit, in full> && cd e2e && nvm use && npm ci && E2E_FAMILY=<on|off> E2E_APEX_LIVE=1 npm run e2e:prod
 ```
 
-`git status --short` prints nothing (a clean checkout; the suite's own banner says "clean tree" too). Paste the
-summary it ends with, from `===== E2E summary =====` to the password search's line, into the chat. Then check by hand
-only what the stage's checklist names as not automated, each with its reason; nothing else. Finish them before
-step 4.
+The two tests print nothing when they pass. If the tree isn't clean or HEAD isn't the deployed commit, one fails and
+the chain ends there: `nvm` and the suite never start. Then stop and ask (also when `main` has moved past it); don't check out the commit detached (if that is ever
+needed, `git checkout main` afterwards, so the next task doesn't start on a detached HEAD).
+
+`E2E_APEX_LIVE=1` (D-1528): without it the apex spec (15, 3 tests) skips. The DNS of finance-nl.com and www is live
+since WEB-1 (2026-11-18); HIST-1's run of 2026-11-18 had it and apex passed 3, but the command written since lacked
+it, so HIST-2's, HIST-3's, HIST-4's and HIST-5's runs skipped apex.
+
+Paste the summary it ends with, from `===== E2E summary =====` to the password search's line, into the chat. Then go
+to step 4. Checks by hand the stage's checklist names as not automated come in step 5, after `finish`; only
+read-only looks that don't sign in may come before it.
 
 Family acceptance (HIST-3) needs no setting of its own (D-1523): the run finds it out from the app, as the pages do, by
 asking each budget it creates for its pending summary (`GET /api/family-ledgers/<id>/pending`: 200 on, 404 off), and
 where it is on the family specs accept the other account's changes before the next one (`catchUp` in
 `e2e/family-steps.ts`). The same command passes with acceptance off and on, so `deploy/deploy.sh acceptance on|off`
-changes nothing in it. The acceptance spec and the snapshots spec never run in production (D-1149).
+changes nothing in it. The acceptance spec and the snapshots spec never run in production (D-1149): the stage's
+checklist covers them by a check by hand on a test account, in step 5, after `finish`.
 
-**4. On the server: finish**, only after the suite and the checks by hand the checklist names. Answer both questions
+**4. On the server: finish**, right after the suite, before any check that signs in (D-1530). Answer both questions
 (the browser checks, the smoke test) `yes` only if the summary says `Result: PASSED`: every spec passed, both
 accounts' cleanup `deleted`, and the password search 0 hits; otherwise `no`. Paste the block alone, then type the
 two answers after their questions. Since F7b it checks the pages first, as step 3.6 does: if one fails, it records
@@ -1698,6 +1714,13 @@ with those before the deploy, and prints the final summary with your answers and
 [Deployed revisions](#deployed-revisions). It may run again for the same run (an answer was wrong, or the cause is
 fixed): the latest answers count in the summary, in `last-good` (`finish=passed …` or `finish=not passed …`) and in
 `history` (`good` or `finish-failed`). Not passed ends with `NOT PASSED: …`, exit status 3, and the rollback command.
+
+**5. After finish: the checks by hand** (D-1530). Only once `finish` passed, check by hand what the stage's
+checklist names as not automated, each with its reason, and nothing else: those that sign in to production with a
+test account (the acceptance and snapshots specs' ground among them, D-1149) and anything that writes. Before
+`finish` they would move the numbers `finish` compares (HIST-5's first `finish` failed so, on a family budget created
+on a test account during the deploy window). A check that fails goes to the PM, who decides; `finish` isn't run again
+for it.
 
 **A page that fails is a `no`** (the lesson of F7's deploy, 2026-10-02). A 403, a 404 or wrong text on any page of
 the checklist's browser checks means `no` to the browser checks in `finish`, however well everything else works; and
@@ -2013,6 +2036,9 @@ decided by the PM): they aren't switched on while any page of the list fails, wh
 
 ## Family acceptance (HIST-3)
 
+**Turned on 2026-12-08T09:23:21Z after HIST-5's deploy (D-1527); see [Deployed revisions](#deployed-revisions).**
+The text below describes how it was deployed dark, and how to turn it off or on.
+
 HIST-3 (ADR 0006, sections 7 and 13; D-1154 to D-1181) deploys **dark**: production's `.env` has no
 `FAMILY_ACCEPTANCE_ENABLED` line (or has it `false`), and the api logs `Family acceptance: off` at each start. Either
 way the app keeps the counters (`ledger_member.accepted_revision`, `family_record.last_revision`,
@@ -2043,7 +2069,7 @@ itself; a failure after the change prints `deploy/deploy.sh acceptance off`.
   the api's logged line (D-1178).
 
 ```bash
-# On the server: only on the "turn on" stage's checklist, after its deploy has finished; never mid-deploy
+# On the server: done 2026-12-08T09:23:21Z (the "turn on" stage, D-1527); only after a finish that passed, never mid-deploy
 cd /opt/finance-tracker && deploy/deploy.sh acceptance on
 ```
 
@@ -2158,9 +2184,11 @@ before turning it on again.
 
 **Don't:**
 
-- use a test account in production during a deploy window (its changes move the counters and the numbers);
-- run `acceptance on` before the "turn on" stage, which adapts the end-to-end specs 03, 04, 05, 07 and 09 and adds the
-  acceptance screens (D-1166, D-1174); this batch deploys nothing that turns it on.
+- use a test account in production during a deploy window (its changes move the counters and the numbers); checks by
+  hand on a test account come after `finish` passed, in [step 5 of a deploy](#deploying-with-deploysh) (D-1530);
+- run `acceptance on` in the middle of a deploy: since the "turn on" stage (done 2026-12-08, D-1527) a deploy runs
+  with acceptance as it is, and turning it on or off is a separate step after `finish` (that stage adapted the
+  end-to-end specs 03, 04, 05, 07 and 09 and added the acceptance screens, D-1166, D-1174).
 
 ## Roll back with rollback.sh
 
@@ -2289,18 +2317,16 @@ topic J): the steps of [Update the app](#update-the-app), written out here as st
 before and after. Follow the section from top to bottom. The code is the same as before, so the
 previous image runs on the new schema, and a rollback needs no restore.
 
-**1. On the laptop:** merge the release into `main`, push it, and wait until CI is green
-(<https://github.com/sergeyzoloto/finance-tracker/actions>). For the family budget the release is
-on `feature/family-budget`:
+**1. On the laptop:** check `main`, as in [step 1 of a deploy](#deploying-with-deploysh) (the owner works on
+`main` only, D-1529), and wait until CI is green (<https://github.com/sergeyzoloto/finance-tracker/actions>):
 
 ```bash
 # On the laptop
-git fetch origin && git checkout main && git merge --ff-only origin/main && git merge --ff-only feature/family-budget && git push origin main
-git log -1 --oneline
+cd ~/dev/finance-tracker && git checkout main && git pull --ff-only && test -z "$(git status --porcelain)" && git --no-pager log -1 --format='%H %s' && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" && echo HEAD-IS-ORIGIN-MAIN
 ```
 
-You should see the push, then the release's last commit. If a merge says `Not possible to
-fast-forward`, stop: `main` has commits the release doesn't, and the release needs a rebase first.
+You should see `main` up to date, HEAD's hash and subject (the release's last commit), then `HEAD-IS-ORIGIN-MAIN`.
+A failing test prints nothing and ends the chain, without that line; then stop and ask.
 
 **2. On the laptop:** check that the release changes no application code but the migration. Take
 the running commit from [Deployed revisions](#deployed-revisions); for F2a it is `9287f0e`:

@@ -16,7 +16,7 @@ import { testLedger } from './testLedger'
 import { WithMe } from './testMe'
 
 // UX-11: Entries' periods (D-522), summary row (D-524) and a family record's payee (D-523); Accounts on a date and
-// compared, in one table (D-525, D-526); the Categories page's icon buttons (D-527). Today is 2026-09-30 (TEST_ME).
+// compared, in one table (D-525, D-526); the Categories page's text buttons (UX-18a, D-1539). Today is 2026-09-30 (TEST_ME).
 
 /** Text as shown, with no-break and thin spaces as spaces. */
 const plain = (text: string | null | undefined) => text?.replace(/[   ]/g, ' ').trim()
@@ -301,30 +301,30 @@ describe('Accounts on a date, and compared (D-525, D-526)', () => {
   })
 })
 
-describe('the Categories page’s icon buttons (D-527)', () => {
+describe('the Categories page’s row actions (UX-18a)', () => {
   const categories: Category[] = [
     ...testLedger.categories,
     { id: 14, code: 'OLD', name: 'Old hobby', type: 'EXPENSE', archived: true },
     { id: 15, code: 'HOME_FOOD', name: 'Food', type: 'EXPENSE', archived: false, familyLedgerId: 7, familyLedgerName: 'Home' },
   ]
 
-  it('names each by the action and the category, in aria-label and title, with an icon and no word', async () => {
+  it('are text buttons named by the action and the category, with no icon', async () => {
     stubApi({ '/api/categories': categories })
-    render(<WithMe><MemoryRouter><Categories /></MemoryRouter></WithMe>)
+    const { container } = render(<WithMe><MemoryRouter><Categories /></MemoryRouter></WithMe>)
     const rename = await screen.findByRole('button', { name: 'Rename Groceries' })
-    expect(rename.getAttribute('title')).toBe('Rename Groceries')
-    expect(rename.textContent).toBe('')
-    expect(rename.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true')
-    expect(rename.className).toContain('icon-button')
-    const archive = screen.getByRole('button', { name: 'Archive Groceries' })
-    expect(archive.getAttribute('title')).toBe('Archive Groceries')
+    expect(rename.textContent).toBe('Rename')
+    expect(screen.getByRole('button', { name: 'History of Groceries' }).textContent).toBe('History')
+    expect(screen.getByRole('button', { name: 'Archive Groceries' }).textContent).toBe('Archive')
     fireEvent.click(screen.getByRole('checkbox', { name: /Show archived/ }))
     const restore = await screen.findByRole('button', { name: 'Restore Old hobby' })
-    expect(restore.getAttribute('title')).toBe('Restore Old hobby')
+    expect(restore.textContent).toBe('Restore')
     const family = screen.getByRole('link', { name: 'Change Food in the family budget Home' })
     expect(family.getAttribute('href')).toBe('/family/7/categories')
-    expect(family.getAttribute('title')).toBe('Change Food in the family budget Home')
-    expect(family.className).toContain('icon-button')
+    expect(family.getAttribute('title')).toBeNull()
+    expect(family.textContent).toBe('Edit')
+    expect(family.className).toBe('button')
+    expect(container.querySelector('td.actions svg')).toBeNull()
+    expect(container.querySelector('.icon-button')).toBeNull()
     // The rename form keeps its words.
     fireEvent.click(rename)
     expect(screen.getByRole('button', { name: 'Save' })).toBeDefined()

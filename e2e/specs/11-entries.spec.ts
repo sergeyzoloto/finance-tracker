@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { deleteAllMyData, expect, loadDemoData, mainMenu, shot, test, unfoldSummary, type Session } from '../fixtures.ts'
 
-// UX-11's Entries (D-522, D-524) and Categories (D-527) with A, on the demo:
+// UX-11's Entries (D-522, D-524) and Categories' text buttons (UX-18a, D-1539) with A, on the demo:
 // 1. Entries' Period list holds "All time", the dashboard's Period list in its order (its "Custom" last), and "Custom".
 // 2. For filters whose matches fit on one page (the previous month; since UX-17 an account, a category and a payee's
 //    text within the last 3 months), the summary row equals what the visible rows give: the count and the first and
@@ -25,7 +25,7 @@ import { deleteAllMyData, expect, loadDemoData, mainMenu, shot, test, unfoldSumm
 
 const ROWS = 'table.entry-list > tbody > tr'
 
-test('entries: periods, the summary panel and remembered state; categories: icon buttons', async ({ as, family }) => {
+test('entries: periods, the summary panel and remembered state; categories: text buttons', async ({ as, family }) => {
   const a = await as('A')
   const { page } = a
   await deleteAllMyData(a)
@@ -231,11 +231,13 @@ test('entries: periods, the summary panel and remembered state; categories: icon
   await expect(page.getByRole('region', { name: 'Summary of all matching entries' })).not.toHaveClass(/stale/)
   await shot(page, 'ent4-01-entries-monthly')
 
-  // 3. Categories through their icon buttons.
+  // 3. Categories through their text buttons (UX-18a, D-1539).
   await page.goto('/categories')
   const pencil = page.getByRole('button', { name: /^Rename / }).first()
   const name = (await pencil.getAttribute('aria-label'))!.slice('Rename '.length)
-  expect(await pencil.getAttribute('title')).toBe(`Rename ${name}`)
+  await expect(pencil).toHaveText('Rename')
+  await expect(page.getByRole('button', { name: `History of ${name}`, exact: true })).toHaveText('History')
+  await expect(page.getByRole('button', { name: `Archive ${name}`, exact: true })).toHaveText('Archive')
   await shot(page, 'ux11-03-categories')
   await pencil.click()
   await page.getByLabel('Category name').fill(`${name} UX11`)
@@ -246,6 +248,7 @@ test('entries: periods, the summary panel and remembered state; categories: icon
   await page.getByRole('button', { name: `Archive ${renamed}`, exact: true }).click()
   await expect(page.getByRole('button', { name: `Archive ${renamed}`, exact: true })).toHaveCount(0)
   await page.getByLabel(/^Show archived/).check()
+  await expect(page.getByRole('button', { name: `Restore ${renamed}`, exact: true })).toHaveText('Restore')
   await page.getByRole('button', { name: `Restore ${renamed}`, exact: true }).click()
   await expect(page.getByRole('button', { name: `Archive ${renamed}`, exact: true })).toBeVisible()
   await page.getByRole('button', { name: `Rename ${renamed}`, exact: true }).click()
@@ -257,7 +260,7 @@ test('entries: periods, the summary panel and remembered state; categories: icon
   await expectNamesCentred(page, 'table.categories', '/categories')
   if (family === 'on') {
     const link = page.getByRole('link', { name: /^Change .+ in the family budget Demo household$/ }).first()
-    expect(await link.getAttribute('title')).toBe(await link.getAttribute('aria-label'))
+    await expect(link).toHaveText('Edit')
     await link.click()
     await expect(page).toHaveURL(/\/family\/\d+\/categories$/)
     await expect(page.getByRole('heading', { name: 'Demo household' })).toBeVisible()

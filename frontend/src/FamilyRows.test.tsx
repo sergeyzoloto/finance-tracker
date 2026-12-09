@@ -249,7 +249,7 @@ describe('the categories', () => {
     const familyRow = (await screen.findAllByRole('row')).find((r) => within(r).queryByText('Home'))!
     expect(within(familyRow).getByText('Groceries')).toBeDefined()
     expect(within(familyRow).queryByRole('button')).toBeNull()
-    // UX-11 (D-527): a link with an icon, named by the action, the category and its budget.
+    // UX-18a (D-1539): a text link "Edit", named by the action, the category and its budget.
     expect(within(familyRow).getByRole('link', { name: 'Change Groceries in the family budget Home' }).getAttribute('href'))
       .toBe('/family/7/categories')
     const ownRow = screen.getAllByRole('row').find((r) => r.textContent?.startsWith('Eating out'))!

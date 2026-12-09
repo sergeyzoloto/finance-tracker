@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-09 · UX-18a: text buttons in place of icon-only row actions (D-1538 to D-1540)
+
+Not committed yet.
+
+**Changes**
+- Frontend: the Categories page's icon buttons (D-527) are text buttons in Accounts' style (a plain `button` in `td.actions`): History, Rename, Archive and Restore; the family budget's external-link icon (to `/family/<id>/categories`, where the category is changed) is a link styled as a button reading "Edit" (D-1539). Accessible names unchanged ("Rename Groceries", "Change Groceries in the family budget Home"); `title` dropped, as on Accounts. `IconButton`, `IconLink`, `icons.tsx` and the `.icon-button` CSS removed (no other users). Under 40rem the existing `table.categories td.actions` wrap rule applies; no new CSS.
+- Audit of icon-only controls, all kept: the date picker's calendar button (`DateInput.tsx`, standard control), the filter chip's "×" (`Entries.tsx`, a chip's close mark, named "Remove …"), the unread badge (`unread.tsx`, shows the count as text), the header's user menu (shows the name; only the icon under 40rem, D-464). No other icon-only action found.
+- Tests: `UX11.test.tsx` checks the words, no `svg` or `.icon-button` in the actions, the Edit link's href and no title; `e2e/specs/11-entries.spec.ts` checks History, Rename, Archive, Restore and Edit by their visible words. Comments in `FamilyRows.test.tsx`, `UX2.test.tsx`.
+- Docs: D-1538 to D-1540 in `docs/family-budget/requirements.md`; `docs/claude/frontend-map.md`, `test-catalog.md`, `e2e/README.md`. `deploy/RUNBOOK.md`: the "Deployed revisions" row for the SNAP-UI-2 deploy of 2026-12-08 (`c9a2610` to `11727e2`, D-1540), "Production now" naming `11727e2`, and the rollback line (`rollback.sh`'s target now `c9a2610`, after the next deploy `11727e2`).
+
+**Verified**
+- `cd frontend && npm test`: exit 0, `Test Files 71 passed (71)`, `Tests 967 passed (967)`, 28 s. `npx tsc -b`: exit 0. No lint script exists in `frontend/package.json`.
+- `cd e2e && npm run e2e:local`, acceptance off (`./dev.sh`): exit 0, 800 s, setup 2 passed, `52 passed`, `10 skipped`, `Result: PASSED`; `entries` passed at 1280 and 375 px.
+- `cd e2e && npm run e2e:local`, acceptance on (`FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`, the variable checked in the api container): exit 0, 914 s, setup 2 passed, `56 passed`, `6 skipped`, `Result: PASSED`.
+- `cd e2e && npm run test:guards`, alone after both: exit 0, `tests 39`, `pass 39`, `fail 0`, `skipped 0`, 20 s.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+- Strict review: rejected in round 1 (the e2e spec still asserted the removed `title`; stale D-527 wording; "Production now" contradicted itself), approved in round 2.
+
+**Open**
+- `td.actions button`'s margin does not reach an `a.button`; no row has a link next to a button today.
+- Not automated: a look at the three themes in a browser (the buttons are Accounts' unchanged style). UX-18b is later (D-1538).
+
 ## 2026-12-08 · SNAP-UI-2: single-record history in the UI, version restore, deleted records (D-1531 to D-1537)
 
 Committed as `feat(history-ui): record history, version restore and deleted records (SNAP-UI-2, D-1531–D-1536)`, the commit that adds this entry (D-1537 is in it too).

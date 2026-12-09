@@ -744,18 +744,12 @@ ul.similar-list { list-style: none; padding: 0; margin: 0 0 0.75rem; }
     overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 }
 
-/* An icon button (UX-11, D-527): square, 36px, 44px under 40rem; its name in aria-label and title. */
-button.icon-button, .button.icon-button { display: inline-flex; align-items: center; justify-content: center;
-  width: 36px; min-width: 36px; height: 36px; padding: 0; font-size: 16px; vertical-align: middle; }
-td.actions .icon-button + .icon-button { margin-left: 6px; }
-
 /* Under 40rem (D-500, D-502): 15px text, 16px fields so that iOS doesn't zoom, 44px buttons. */
 @media (max-width: 40rem) {
   :root { --page-side: 16px; }
   body { font-size: 15px; line-height: 22px; }
   input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: 16px; }
   button:not(.link), .button { min-height: 44px; }
-  button.icon-button, .button.icon-button { width: 44px; min-width: 44px; height: 44px; }
   .toggles button { min-height: 42px; }
   .header-row { gap: 8px; }
   .wordmark { font-size: 15px; min-height: 44px; }

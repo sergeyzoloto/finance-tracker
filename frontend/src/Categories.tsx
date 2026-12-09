@@ -1,9 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { api, fieldMessages, useApi, useMutation, type Category, type CategoryType } from './api'
 import { Errors, Loading } from './components'
 import HistoryPanel from './HistoryPanel'
-import { ArchiveIcon, ExternalIcon, HistoryIcon, PencilIcon, RestoreIcon } from './icons'
 
 const SECTIONS: { type: CategoryType; title: string }[] = [
   { type: 'EXPENSE', title: 'Expenses' },
@@ -122,19 +121,19 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
       <td className="actions nowrap">
         {category.familyLedgerId !== undefined ? (
           // A family budget's category changes in the family budget, by its owners (D-11, D-15).
-          <IconLink to={`/family/${category.familyLedgerId}/categories`}
-            name={`Change ${category.name} in the family budget ${category.familyLedgerName}`}><ExternalIcon /></IconLink>
+          <Link to={`/family/${category.familyLedgerId}/categories`} className="button"
+            aria-label={`Change ${category.name} in the family budget ${category.familyLedgerName}`}>Edit</Link>
         ) : (
           <>
-            <IconButton name={`History of ${category.name}`} onClick={() => setHistory(true)}><HistoryIcon /></IconButton>
+            <button type="button" aria-label={`History of ${category.name}`} onClick={() => setHistory(true)}>History</button>
             {!renaming && !category.archived && (
-              <IconButton name={`Rename ${category.name}`} onClick={() => { clear(); setRenaming(true) }}><PencilIcon /></IconButton>
+              <button type="button" aria-label={`Rename ${category.name}`} onClick={() => { clear(); setRenaming(true) }}>Rename</button>
             )}
             {!renaming && (
-              <IconButton name={`${category.archived ? 'Restore' : 'Archive'} ${category.name}`} disabled={pending}
+              <button type="button" aria-label={`${category.archived ? 'Restore' : 'Archive'} ${category.name}`} disabled={pending}
                 onClick={() => archive(!category.archived)}>
-                {category.archived ? <RestoreIcon /> : <ArchiveIcon />}
-              </IconButton>
+                {category.archived ? 'Restore' : 'Archive'}
+              </button>
             )}
           </>
         )}
@@ -142,25 +141,6 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
       {history && <HistoryPanel kind="CATEGORY" id={category.id} subject={category.name} onClose={() => setHistory(false)} />}
     </tr>
   )
-}
-
-/** A square button with an icon in place of its word (D-527): its name says the action and the category. */
-function IconButton({ name, onClick, disabled, children }: {
-  name: string
-  onClick: () => void
-  disabled?: boolean
-  children: ReactNode
-}) {
-  return (
-    <button type="button" className="icon-button" aria-label={name} title={name} disabled={disabled} onClick={onClick}>
-      {children}
-    </button>
-  )
-}
-
-/** A link styled as an icon button (D-527). */
-function IconLink({ to, name, children }: { to: string; name: string; children: ReactNode }) {
-  return <Link to={to} className="button icon-button" aria-label={name} title={name}>{children}</Link>
 }
 
 const CYRILLIC: Record<string, string> = {

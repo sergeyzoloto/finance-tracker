@@ -288,7 +288,7 @@ describe('the category lists’ buttons (D-352)', () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(categories), {
         status: 200, headers: { 'Content-Type': 'application/json' } })))
       render(<WithMe><MemoryRouter><Categories /></MemoryRouter></WithMe>)
-      // UX-11 (D-527): icon buttons, named by the action and the category.
+      // UX-18a (D-1539): text buttons, named by the action and the category.
       const rename = (await screen.findAllByRole('button', { name: /^Rename / }))[0]
       const cell = rename.closest('td')!
       expect(cell.className).toContain('actions')

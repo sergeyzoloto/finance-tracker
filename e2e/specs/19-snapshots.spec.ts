@@ -1,5 +1,8 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
-import { deleteAllMyData, expect, expectReloadAfterLeaving, shot, test } from '../fixtures.ts'
+import { deleteAllMyData, expect, expectReloadAfterLeaving, shot, test, type Session, type Watch } from '../fixtures.ts'
 import { acceptanceOn, catchUp, createTheBudget, inviteSomeoneNew, joinThroughTheLink, leave } from '../family-steps.ts'
 
 // The History page (SNAP-UI-1): snapshots and their restore through the interface.
@@ -93,48 +96,221 @@ test('restoring a book snapshot from the History page', async ({ as }) => {
   await deleteAllMyData(a)
 })
 
-/** Fails when the page scrolls sideways or an element's right edge passes the viewport's width. */
-async function expectNoSidewaysOverflow(page: Page) {
-  const overflow = await page.evaluate(() => {
+/** UX-18c: an 80-character name (the input's maxLength) with a long part without a space. */
+const LONG_NAME = `E2E-${'Longsnapshotname'.repeat(5)}`.slice(0, 80)
+/** A category's name as long as the form allows (100), mostly one part without a space: its row in "Deleted records" is
+ * labelled "category <name>" (`RecordLabel`); an entry's label is its date and amount, never its memo. */
+const LONG_CATEGORY = `E2E ${'Longcategorynamewithoutspaces'.repeat(4)}`.slice(0, 100)
+const LAYOUT_BUDGET = 'Snapshot layout check'
+const THEMES = ['blue', 'light', 'dark'] as const
+const UX18C = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', 'ux18c')
+
+/** What one state of the History page measures, for measures.json. */
+interface Measure { state: string; viewport: number; theme: string; scrollWidth: number; clientWidth: number;
+  forms: { form: number; input: number; button: number }[] }
+
+/**
+ * The History page's layout in its present state (UX-18b, UX-18c): no sideways scroll, no element past the viewport's
+ * right edge (except inside a container that scrolls or clips sideways, the header's row 2 at 375 px), the footer inside
+ * the viewport, each snapshot form's input, button and hint in place, and every row's content inside the row.
+ */
+async function expectHistoryLayout(page: Page, state: string, viewport: number, theme: string, forms: number): Promise<Measure> {
+  const found = await page.evaluate(() => {
     const root = document.documentElement
     const width = window.innerWidth
+    const name = (el: Element) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`
     const past = [...document.body.querySelectorAll('*')]
       .filter((el) => el.getBoundingClientRect().right > width + 0.5)
-      // Inside a container that scrolls or clips sideways (the header's row 2 at 375 px) is not the page's overflow.
       .filter((el) => {
         for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
           if (getComputedStyle(up).overflowX !== 'visible') return false
         }
         return true
       })
-      .map((el) => `${el.tagName.toLowerCase()}.${el.className}`)
-    return { scroll: root.scrollWidth, client: root.clientWidth, past }
+      .map(name)
+    const rows = [...document.querySelectorAll('.snapshot-row')].flatMap((row) => {
+      const edge = row.getBoundingClientRect().right
+      return [...row.querySelectorAll('*')].filter((el) => el.getBoundingClientRect().right > edge + 1)
+        .map((el) => `${name(el)} in a row of ${(row.textContent ?? '').slice(0, 30)}`)
+    })
+    const forms = [...document.querySelectorAll('form.snapshot-take')].map((form) => {
+      const box = (el: Element | null) => {
+        if (!el) throw new Error('The snapshot form misses its input, button or hint.')
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+      }
+      const button = form.querySelector(':scope > button')
+      const style = button ? getComputedStyle(button) : null
+      return {
+        form: box(form), input: box(form.querySelector('input')), button: box(button), hint: box(form.querySelector('.hint')),
+        gap: parseFloat(getComputedStyle(form).columnGap) || 0,
+        lineHeight: style ? parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2 : 0,
+        buttonPadding: style ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) : 0,
+      }
+    })
+    const footer = document.querySelector('.app-footer')
+    footer?.scrollIntoView({ block: 'end' })
+    const f = footer?.getBoundingClientRect()
+    return { scroll: root.scrollWidth, client: root.clientWidth, width, height: window.innerHeight, past, rows, forms,
+      footer: f ? { left: f.left, right: f.right, top: f.top, bottom: f.bottom } : null }
   })
-  expect(overflow.scroll).toBeLessThanOrEqual(overflow.client)
-  expect(overflow.past).toEqual([])
+  const at = `${state}, ${viewport} px, ${theme}`
+  expect(found.scroll, `scrollWidth (${at})`).toBeLessThanOrEqual(found.client)
+  expect(found.past, `past the right edge (${at})`).toEqual([])
+  expect(found.rows, `past their row's right edge (${at})`).toEqual([])
+  expect(found.footer, `the footer (${at})`).not.toBeNull()
+  const footer = found.footer!
+  expect(footer.left, `the footer's left (${at})`).toBeGreaterThanOrEqual(-0.5)
+  expect(footer.right, `the footer's right (${at})`).toBeLessThanOrEqual(found.width + 0.5)
+  expect(footer.top, `the footer's top (${at})`).toBeGreaterThanOrEqual(-0.5)
+  expect(footer.bottom, `the footer's bottom (${at})`).toBeLessThanOrEqual(found.height + 0.5)
+  expect(found.forms.length, `snapshot forms (${at})`).toBe(forms)
+  for (const { form, input, button, hint, gap, lineHeight, buttonPadding } of found.forms) {
+    if (viewport >= 640) {
+      // One row: the button right after the input, centred on it; the hint under both.
+      expect(Math.abs(button.left - input.right - gap), `input to button (${at})`).toBeLessThanOrEqual(1)
+      expect(Math.abs((button.top + button.height / 2) - (input.top + input.height / 2)), `button centre (${at})`).toBeLessThanOrEqual(3)
+    } else {
+      // Stacked: the button under the input at the form's left, narrower than the input, its text on one line.
+      expect(button.top, `button under the input (${at})`).toBeGreaterThanOrEqual(input.bottom - 0.5)
+      expect(Math.abs(button.left - form.left), `button at the form's left (${at})`).toBeLessThanOrEqual(1)
+      expect(button.width, `button narrower than the input (${at})`).toBeLessThan(input.width)
+      expect(button.height - buttonPadding, `button text on one line (${at})`).toBeLessThan(2 * lineHeight)
+    }
+    expect(hint.top, `hint under the input (${at})`).toBeGreaterThanOrEqual(input.bottom - 0.5)
+    expect(hint.top, `hint under the button (${at})`).toBeGreaterThanOrEqual(button.bottom - 0.5)
+  }
+  return { state, viewport, theme, scrollWidth: found.scroll, clientWidth: found.client,
+    forms: found.forms.map((f) => ({ form: f.form.width, input: f.input.width, button: f.button.width })) }
 }
 
-test('the History page’s snapshot form fits at 1280 and 375 px (UX-18b)', async ({ as }) => {
-  const { page } = await as('A')
-  for (const width of [1280, 375]) {
-    await page.setViewportSize({ width, height: 900 })
+/**
+ * A, the budget's only member, leaves and deletes it. The family page may or may not ask for the gone budget again
+ * after leaving (a race), so the 404s are declared and then made certain: opening the budget's page asks for the
+ * budget and its members, both 404.
+ */
+async function leaveAndDelete(a: Session, ledgerId: string, watch: Watch) {
+  expectReloadAfterLeaving(watch, ledgerId)
+  await leave(a, `/family/${ledgerId}`, LAYOUT_BUDGET, 'Leave and delete the family budget',
+    `the family budget “${LAYOUT_BUDGET}” and its records will be deleted`, 'snapshots-layout')
+  const gone = [`/api/family-ledgers/${ledgerId}`, `/api/family-ledgers/${ledgerId}/members`]
+    .map((path) => a.page.waitForResponse((r) => new URL(r.url()).pathname === path && r.status() === 404))
+  await a.page.goto(`/family/${ledgerId}`)
+  await Promise.all(gone)
+}
+
+test('the History page’s layout with snapshots, restore steps and deleted records, at 1280, 768 and 375 px in each theme (UX-18b, UX-18c)',
+  async ({ as, family, watch }, testInfo) => {
+    test.skip(testInfo.project.name.endsWith('-narrow'), 'The test sets each viewport itself.')
+    test.setTimeout(300_000)
+    const a = await as('A')
+    const { page } = a
+    await deleteAllMyData(a)
+
+    // My book: an entry, a snapshot with a long name and an unnamed one, a long-named category that restoring the unnamed
+    // snapshot removes, then the entry deleted: "Deleted records" lists both, the book three snapshots.
+    await page.goto('/entries/new')
+    await page.getByLabel('Paid from').selectOption({ label: 'Current account' })
+    await page.getByLabel('Amount', { exact: true }).fill('12.34')
+    // Not Groceries: creating the family budget merges that category, which would block the book's restore.
+    await page.getByLabel('Category').selectOption({ label: 'Eating out' })
+    await page.getByLabel('Memo').fill('E2E layout entry')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page).toHaveURL(/\/entries$/)
+    await takeSnapshot(page, 'My book', LONG_NAME)
+    const book = page.getByRole('region', { name: 'My book', exact: true })
+    await book.getByRole('button', { name: 'Take snapshot' }).click()
+    await expect(book.getByRole('status')).toHaveText(/^Snapshot “.+” taken\.$/)
+    const unnamed = (await book.getByRole('status').textContent() ?? '').replace(/^Snapshot “(.+)” taken\.$/, '$1')
+    await expect(book.locator('.snapshot-row')).toHaveCount(2)
+    // A category with a long name, then the unnamed snapshot restored, which removes it: "Deleted records" lists what a
+    // restore removed (and what the user deleted), not what the user archived (D-1531).
+    await page.goto('/categories')
+    await page.getByLabel('New category').fill(LONG_CATEGORY)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByRole('button', { name: `Archive ${LONG_CATEGORY}`, exact: true })).toBeVisible()
     await page.goto('/history')
-    await expect(page.getByRole('heading', { level: 2, name: 'History' })).toBeVisible()
-    const forms = page.locator('form.snapshot-take')
-    await expect(forms.first()).toBeVisible()
-    await expectNoSidewaysOverflow(page)
-    for (const form of await forms.all()) {
-      const input = await form.getByLabel('Name (optional)').boundingBox()
-      const button = await form.getByRole('button', { name: 'Take snapshot' }).boundingBox()
-      if (!input || !button) throw new Error('The snapshot form has no input or button box.')
-      if (width === 1280) {
-        expect(Math.abs((button.y + button.height / 2) - (input.y + input.height / 2))).toBeLessThanOrEqual(3)
+    // By the name's own element: the long-named snapshot's row shows the same date and time.
+    await book.locator('.snapshot-row').filter({ has: page.locator('strong').getByText(unnamed, { exact: true }) })
+      .getByRole('button', { name: 'Restore…' }).click()
+    const flow = page.getByRole('region', { name: `Restore “${unnamed}”` })
+    await expect(flow.getByRole('heading', { name: 'What the restore does' })).toBeVisible()
+    await flow.getByRole('button', { name: 'Continue' }).click()
+    await expect(flow.getByText(/^Nothing is lost/)).toBeVisible()
+    await flow.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect(flow).toHaveCount(0)
+    await expect(book.locator('.restore-outcome').getByRole('status')).toHaveText(RESTORED)
+    await expect(book.locator('.snapshot-row')).toHaveCount(3)
+    // Then the entry deleted by the user.
+    await page.goto('/entries')
+    await page.getByRole('row').filter({ hasText: 'E2E layout entry' }).getByRole('link').click()
+    page.once('dialog', (dialog) => void dialog.accept())
+    await page.getByRole('button', { name: 'Delete' }).click()
+    await expect(page).toHaveURL(/\/entries$/)
+
+    // A family budget with one snapshot, only with acceptance on (as the family test); otherwise none.
+    let ledgerId: string | null = null
+    if (family !== 'off') {
+      ledgerId = await createTheBudget(a, LAYOUT_BUDGET, 'snapshots-layout')
+      if (await acceptanceOn(a, ledgerId)) {
+        await takeSnapshot(page, LAYOUT_BUDGET, FAMILY_POINT)
       } else {
-        expect(button.y).toBeGreaterThanOrEqual(input.y + input.height)
+        await leaveAndDelete(a, ledgerId, watch)
+        ledgerId = null
       }
     }
-  }
-})
+
+    mkdirSync(UX18C, { recursive: true })
+    const measures: Measure[] = []
+    const forms = ledgerId ? 2 : 1
+    /** Checks the state and writes measures.json at once, so that what was measured survives a later failure. */
+    const measure = async (state: string, width: number, theme: string) => {
+      measures.push(await expectHistoryLayout(page, state, width, theme, forms))
+      writeFileSync(join(UX18C, 'measures.json'), `${JSON.stringify(measures, null, 2)}\n`)
+    }
+    for (const theme of THEMES) {
+      await page.evaluate((t) => window.localStorage.setItem('finance-tracker.theme', t), theme)
+      for (const width of [1280, 768, 375]) {
+        await page.setViewportSize({ width, height: 900 })
+        await page.goto('/history')
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        await expect(page.getByRole('heading', { level: 2, name: 'History' })).toBeVisible()
+        const bookPart = page.getByRole('region', { name: 'My book', exact: true })
+        await expect(bookPart.locator('.snapshot-row')).toHaveCount(3)
+        const deleted = page.getByRole('region', { name: 'Deleted records' })
+        await expect(deleted.locator('.snapshot-row')).toHaveCount(2)
+        const longRow = deleted.locator('.snapshot-row').filter({ hasText: `category ${LONG_CATEGORY}` })
+        await expect(longRow).toHaveCount(1)
+        if (ledgerId) await expect(page.getByRole('region', { name: LAYOUT_BUDGET, exact: true }).locator('.snapshot-row')).toHaveCount(1)
+        await measure('list', width, theme)
+        await page.screenshot({ path: join(UX18C, `${width}-${theme}-list.png`), fullPage: true })
+
+        // The long-named snapshot's preview and confirmation, not completed.
+        await bookPart.getByRole('listitem').filter({ hasText: LONG_NAME }).getByRole('button', { name: 'Restore…' }).click()
+        const flow = page.getByRole('region', { name: `Restore “${LONG_NAME}”` })
+        await expect(flow.getByRole('heading', { name: 'What the restore does' })).toBeVisible()
+        await measure('preview', width, theme)
+        await page.screenshot({ path: join(UX18C, `${width}-${theme}-preview.png`), fullPage: true })
+        await flow.getByRole('button', { name: 'Continue' }).click()
+        await expect(flow.getByText(/^Nothing is lost/)).toBeVisible()
+        await measure('confirm', width, theme)
+        await page.screenshot({ path: join(UX18C, `${width}-${theme}-confirm.png`), fullPage: true })
+
+        // The long-named category's restore step, not completed.
+        await page.goto('/history')
+        await longRow.getByRole('button', { name: 'Restore…' }).click()
+        await expect(deleted.getByRole('region', { name: `Restore category ${LONG_CATEGORY}?` })).toBeVisible()
+        await measure('deleted-restore', width, theme)
+        await page.screenshot({ path: join(UX18C, `${width}-${theme}-deleted-restore.png`), fullPage: true })
+      }
+    }
+    await page.evaluate(() => window.localStorage.removeItem('finance-tracker.theme'))
+
+    if (ledgerId) {
+      await leaveAndDelete(a, ledgerId, watch)
+    }
+    await deleteAllMyData(a)
+  })
 
 test('restoring a family budget’s snapshot, which the partner accepts', async ({ as, family, watch }) => {
   test.skip(family === 'off', 'The family budget is switched off (E2E_FAMILY=off).')

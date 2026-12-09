@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-09 · UX-18c: History layout checked on populated states, at 768 px and in all three themes (D-1542)
+
+Not committed yet.
+
+**Changes**
+- Tests: `e2e/specs/19-snapshots.spec.ts`'s empty-page UX-18b test is replaced by one that seeds A once: an entry (Eating out), a snapshot with an 80-character name, an unnamed snapshot, a 100-character category removed by restoring the unnamed snapshot (so a "Before a restore" row too), the entry deleted, and with acceptance on a family budget's snapshot. Then at 1280, 768 and 375 px in blue, light and dark (`finance-tracker.theme` in localStorage, `data-theme` checked), on the list, the long-named snapshot's preview and confirmation, and the category's restore step in Deleted records (listed as `category <name>`), it checks: no sideways overflow (`scrollWidth <= clientWidth`, no element past the viewport), the footer inside the viewport, every `.snapshot-row`'s children inside the row, one form per section, and the form (40rem and up: input to button exactly the column gap, centres within 3 px; at 375 px: button below the input, at the form's left, narrower than the input, one line; the hint below both). The family cleanup declares the reload's two 404s and visits the deleted budget so they always come. Screenshots and `measures.json` (written after each state) go to the git-ignored `e2e/test-results/ux18c/`.
+- No defect found; no CSS change.
+- Docs: D-1542 in `docs/family-budget/requirements.md`; `docs/claude/test-catalog.md`.
+
+**Verified**
+- `cd e2e && npm run e2e:local`, acceptance on (`FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`): exit 0, 911 s, setup 2 passed, `57 passed`, `7 skipped`, `Result: PASSED`; the layout test 22.1 s of its 300 s timeout.
+- `cd e2e && npm run e2e:local`, acceptance off (`./dev.sh`, the stack left so): exit 0, 814 s, setup 2 passed, `53 passed`, `11 skipped`, `Result: PASSED`; the layout test 20.8 s.
+- Measured (all 36 states per run, every theme alike): 1280 px form 1232, input 1108, button 116; 768 px form 720, input 596, button 116; 375 px form 343, input 343, button 124; `scrollWidth` equal to `clientWidth` everywhere.
+- `cd e2e && npx tsc --noEmit`: exit 0. `npm run test:guards`, alone after both: exit 0, `tests 39`, `pass 39`, `fail 0`, `skipped 0`, 17 s.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+- Strict review: rejected in round 1 (the deleted row never carried a long title: its label is never a memo), approved in round 2; its stale comment fixed after (comment only, `tsc` exit 0).
+- Earlier runs failed on the test, not the page: a Groceries entry blocked by the family budget's merge, the racy 404s, an archived category (not listed: Deleted records lists user deletions and what a restore removed, D-1531).
+
+**Open**
+- The button is 8 px wider at 375 px than at 40rem and up (124 against 116); within the checks, cause not looked into.
+- The duplicate `min-width: 0` in `.snapshot-take` stays (no CSS edited).
+
 ## 2026-12-09 · UX-18b: the History page's snapshot form in one row (D-1541)
 
 Not committed yet.

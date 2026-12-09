@@ -1932,3 +1932,4 @@ HIST-4 family part, book snapshots (design, ADR 0006 section 15, 2026-11-26):
 - D-1540 (the owner) The "Deployed revisions" row of the previous deploy (SNAP-UI-2, 2026-12-08) goes into the first commit of the next batch, UX-18a's.
 - D-1541 (the owner) History form layout (UX-18b): label above the input; input and the Take snapshot button on one row, the button aligned to the input; the hint below the row; stacked on phones.
 - D-1542 (the owner) Before deploy, the History page's layout is verified by automated checks on populated states, at 1280, 768 and 375 px and in all three themes, instead of manual checks (UX-18c).
+- D-1543 (the owner) The stage argument of `deploy.sh run` names a check set in `deploy/checks/`; batches without migrations use the latest existing set (currently HIST-5).

@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-09 · RUNBOOK-UX18: the 54b4a7c deploy recorded (D-1543)
+
+Not committed yet.
+
+**Changes**
+- `deploy/RUNBOOK.md`: a new top row in "Deployed revisions" for the 2026-12-09 deploy of `54b4a7c` over `11727e2` (UX-18a/b/c, stage HIST-5, no migrations, web new, api unchanged), with the refused first `run` with SNAP-UI-2 at step 1.6, the run folder, dumps and their SHA-256, image digests, `finish` and `e2e:prod` results and the reboot scheduled for 2026-12-10T04:00Z.
+- `deploy/RUNBOOK.md`: "Production now" updated (runs `54b4a7c`, `last-good` `54b4a7c`); rollback target now `11727e26af996c0d48ffaefa547b503193e229a8`, after the next deploy `54b4a7c`.
+- `deploy/RUNBOOK.md`, "Deploying with deploy.sh": a note that the stage argument names a check set in `deploy/checks/` and a batch without migrations uses the latest one (currently HIST-5).
+- D-1543 in `docs/family-budget/requirements.md`.
+- (D-1449) The four "Deployed revisions" rows of 2026-11-16 and 2026-11-17 (BATCH-1, OPS-4, OPS-5, OPS-6 part A), beyond the newest 12 and named by no live section, moved verbatim into `docs/runbook-archive/deployed-revisions-2026-11-16-to-2026-11-17.md` (the one link made relative to the archive); the runbook's pointer below the table and "Archived deploy checklists and history" name it. The older rows still in the table stay because live sections refer to them (2026-11-15 OPS-3, 2026-11-14 step 12, 2026-10-13, 2026-10-08 reboot, 2026-10-02 F7).
+- `.claude/rules/deploy.md` rule 2 follows D-1543: a batch with a migration adds its own check set; a batch without migrations passes the latest existing set as the stage (currently HIST-5).
+- `deploy/RUNBOOK.md`, "Deploying with deploy.sh": the sentence before the note now says a batch with a migration adds its own check set.
+
+**Verified**
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+- `cd e2e && npm run test:guards`: exit 0, `tests 39`, `pass 39`, `fail 0`, `skipped 0`, about 20 s.
+- After the follow-up (archive, rule 2): `deploy/tests/runbook-test.sh` exit 0, `runbook-test: all passed`; the forbidden-names check and the guards again, both exit 0 (guards `tests 39`, `pass 39`, `fail 0`).
+- The skipped prod specs checked in code: `05-new-family` needs the local target; `17-new-account`, `18-acceptance`, `19-snapshots`, `20-record-history` skip on `prod`. Full hashes checked against git. Strict review: approved.
+
+**Open**
+- The server reboot scheduled for 2026-12-10T04:00Z (D-125) has not happened yet.
+
 ## 2026-12-09 · UX-18c: History layout checked on populated states, at 768 px and in all three themes (D-1542)
 
 Not committed yet.

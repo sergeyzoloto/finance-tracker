@@ -93,6 +93,49 @@ test('restoring a book snapshot from the History page', async ({ as }) => {
   await deleteAllMyData(a)
 })
 
+/** Fails when the page scrolls sideways or an element's right edge passes the viewport's width. */
+async function expectNoSidewaysOverflow(page: Page) {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement
+    const width = window.innerWidth
+    const past = [...document.body.querySelectorAll('*')]
+      .filter((el) => el.getBoundingClientRect().right > width + 0.5)
+      // Inside a container that scrolls or clips sideways (the header's row 2 at 375 px) is not the page's overflow.
+      .filter((el) => {
+        for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+          if (getComputedStyle(up).overflowX !== 'visible') return false
+        }
+        return true
+      })
+      .map((el) => `${el.tagName.toLowerCase()}.${el.className}`)
+    return { scroll: root.scrollWidth, client: root.clientWidth, past }
+  })
+  expect(overflow.scroll).toBeLessThanOrEqual(overflow.client)
+  expect(overflow.past).toEqual([])
+}
+
+test('the History page’s snapshot form fits at 1280 and 375 px (UX-18b)', async ({ as }) => {
+  const { page } = await as('A')
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/history')
+    await expect(page.getByRole('heading', { level: 2, name: 'History' })).toBeVisible()
+    const forms = page.locator('form.snapshot-take')
+    await expect(forms.first()).toBeVisible()
+    await expectNoSidewaysOverflow(page)
+    for (const form of await forms.all()) {
+      const input = await form.getByLabel('Name (optional)').boundingBox()
+      const button = await form.getByRole('button', { name: 'Take snapshot' }).boundingBox()
+      if (!input || !button) throw new Error('The snapshot form has no input or button box.')
+      if (width === 1280) {
+        expect(Math.abs((button.y + button.height / 2) - (input.y + input.height / 2))).toBeLessThanOrEqual(3)
+      } else {
+        expect(button.y).toBeGreaterThanOrEqual(input.y + input.height)
+      }
+    }
+  }
+})
+
 test('restoring a family budget’s snapshot, which the partner accepts', async ({ as, family, watch }) => {
   test.skip(family === 'off', 'The family budget is switched off (E2E_FAMILY=off).')
   const a = await as('A')

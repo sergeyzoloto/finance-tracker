@@ -796,8 +796,18 @@ ul.similar-list { list-style: none; padding: 0; margin: 0 0 0.75rem; }
 
 /* The History page (SNAP-UI-1): each section's snapshots as wrapping lines, the restore flow under its row. */
 .snapshot-section { margin: 1.5rem 0; }
-.snapshot-take { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end; margin-bottom: 0.75rem; }
-.snapshot-take .field { flex: 1 1 14rem; min-width: 0; }
+/* UX-18b: label above; the input and the button on one row, the button centred on the input; the hint below the row. */
+.snapshot-take { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.5rem; row-gap: 0.2rem;
+  align-items: center; margin-bottom: 0.75rem; }
+.snapshot-take .field { display: contents; }
+.snapshot-take .field .label { grid-column: 1 / -1; }
+.snapshot-take .field input { grid-column: 1; grid-row: 2; min-width: 0; }
+.snapshot-take > button { grid-column: 2; grid-row: 2; white-space: nowrap; }
+.snapshot-take .field .hint, .snapshot-take .field .error { grid-column: 1 / -1; overflow-wrap: anywhere; }
+@media (max-width: 40rem) {
+  .snapshot-take { grid-template-columns: minmax(0, 1fr); row-gap: 0.4rem; }
+  .snapshot-take > button { grid-column: 1; grid-row: 3; justify-self: start; }
+}
 .snapshot-list { list-style: none; margin: 0; padding: 0; }
 .snapshot-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.25rem 1rem;
   padding: 0.6rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

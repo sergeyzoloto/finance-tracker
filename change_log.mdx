@@ -3,6 +3,28 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-09 · UX-18b: the History page's snapshot form in one row (D-1541)
+
+Not committed yet.
+
+**Changes**
+- Frontend, CSS only (`frontend/src/index.css`): `.snapshot-take` is a grid (`minmax(0, 1fr) auto`); its `Field` is `display: contents`, so the label spans the top, the input (`min-width: 0`) and the "Take snapshot" button (`white-space: nowrap`) share a row centred on each other, and the hint goes below, across both columns. Under 40rem one column: label, input, button (natural width, left), hint. Before, the button sat on the hint's bottom, below the input, and was clipped past the right edge. Markup, texts and behaviour unchanged.
+- Rest of `/history` reviewed in CSS (snapshot rows, restore flow, deleted records, footer): already wrapping; no change.
+- Tests: `e2e/specs/19-snapshots.spec.ts` checks at 1280 and 375 px that nothing overflows sideways and, at 1280, that the button's centre is within 3 px of the input's (below it at 375).
+- Docs: D-1541 in `docs/family-budget/requirements.md`; `docs/claude/test-catalog.md`.
+
+**Verified**
+- `cd frontend && npm test`: exit 0, `Test Files 71 passed (71)`, `Tests 967 passed (967)`. `npx tsc -b` and `cd e2e && npx tsc --noEmit`: exit 0. No lint script exists.
+- `cd e2e && npm run e2e:local`, acceptance off (`./dev.sh`): exit 0, 803 s, setup 2 passed, `54 passed`, `10 skipped`, `Result: PASSED`; the UX-18b test passed in both projects.
+- `cd e2e && npm run e2e:local`, acceptance on (`FAMILY_ACCEPTANCE_ENABLED=true ./dev.sh`, `true` in the backend container): exit 0, 906 s, setup 2 passed, `58 passed`, `6 skipped`, `Result: PASSED`.
+- `cd e2e && npm run test:guards`, alone after both: exit 0, `tests 39`, `pass 39`, `fail 0`, `skipped 0`, 16 s.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+- Strict review: approved in round 1, no blockers.
+
+**Open**
+- The e2e check runs on an empty History page (no snapshot rows, no restore flow, no family section) and does not assert the button's width and left edge at 375 px or the input filling the row at 1280 px (review MINORs 1 to 3).
+- Not done: measurements and screenshots at 768 px and in the three themes; the footer overflow was not reproduced and is taken to have come from the form.
+
 ## 2026-12-09 · UX-18a: text buttons in place of icon-only row actions (D-1538 to D-1540)
 
 Not committed yet.

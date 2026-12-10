@@ -1933,3 +1933,4 @@ HIST-4 family part, book snapshots (design, ADR 0006 section 15, 2026-11-26):
 - D-1541 (the owner) History form layout (UX-18b): label above the input; input and the Take snapshot button on one row, the button aligned to the input; the hint below the row; stacked on phones.
 - D-1542 (the owner) Before deploy, the History page's layout is verified by automated checks on populated states, at 1280, 768 and 375 px and in all three themes, instead of manual checks (UX-18c).
 - D-1543 (the owner) The stage argument of `deploy.sh run` names a check set in `deploy/checks/`; batches without migrations use the latest existing set (currently HIST-5).
+- D-1544 (the owner) The 2026-10-02 F7 row (`f0425c0`) stays in the live "Deployed revisions" table, as in the previous archiving commit.

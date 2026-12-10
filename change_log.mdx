@@ -3,6 +3,21 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-10 · RUNBOOK-UX18 follow-up: the 2026-12-10 reboot recorded (D-1544)
+
+Not committed yet.
+
+**Changes**
+- `deploy/RUNBOOK.md`, the 2026-12-09 `54b4a7c` row of "Deployed revisions": the server rebooted 2026-12-10T04:00Z as scheduled (D-125); app and auth came back on their own; the owner's manual check on 2026-12-10 passed (Categories text buttons, `/history` form, dark and light themes).
+- D-1544 in `docs/family-budget/requirements.md`: the 2026-10-02 F7 row (`f0425c0`) stays in the live "Deployed revisions" table, as in the previous archiving commit.
+
+**Verified**
+- `bash deploy/tests/runbook-test.sh`: exit 0, `runbook-test: all passed`.
+- `scripts/check-forbidden-names.sh` (working tree): exit 0, `no hit (tree).`
+
+**Open**
+- None.
+
 ## 2026-12-09 · RUNBOOK-UX18: the 54b4a7c deploy recorded (D-1543)
 
 Not committed yet.

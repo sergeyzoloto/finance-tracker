@@ -493,12 +493,13 @@ PAGES=(
   '/favicon.ico|200|'
 )
 
-# site_host: the site's host, from the first line of deploy/finance.caddy that opens a site block ("app.finance-nl.com
-# {"), so that it is written in one place. Data, checked against a host name's shape, only ever an argument of curl.
+# site_host: the site's host, from the first line of deploy/finance-zettelkast.caddy that opens a site block
+# ("finance.zettelkast.com {", DOM-1b: the app's new host, so that later deploys check their pages there; finance.caddy
+# stays the live file of the old host until the move), so that it is written in one place. Data, checked against a host name's shape, only ever an argument of curl.
 # sed itself stops at the first one: no pipe into a reader that stops early (head), whose writer would die of SIGPIPE.
 site_host() {
   local host
-  host=$(sed -nE '/^([a-z0-9][a-z0-9.-]*) \{$/{s//\1/p;q}' "$REPO_DIR/deploy/finance.caddy" 2>/dev/null)
+  host=$(sed -nE '/^([a-z0-9][a-z0-9.-]*) \{$/{s//\1/p;q}' "$REPO_DIR/deploy/finance-zettelkast.caddy" 2>/dev/null)
   [[ $host =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || return 1
   printf '%s' "$host"
 }
@@ -509,7 +510,7 @@ site_host() {
 # page, fails on the closed pipe (exit 23), so that a good page would fail now and then (F7b, CI #46's exit 141).
 page_checks() {
   local host entry path status text code body n=0 bad=()
-  host=$(site_host) || { PAGES_LINE="not checked: no site host in deploy/finance.caddy"; say "$PAGES_LINE"; return 1; }
+  host=$(site_host) || { PAGES_LINE="not checked: no site host in deploy/finance-zettelkast.caddy"; say "$PAGES_LINE"; return 1; }
   body=$(mktemp)
   say "Through https://$host:"
   for entry in "${PAGES[@]}"; do

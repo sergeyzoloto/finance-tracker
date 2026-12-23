@@ -44,7 +44,7 @@ make_template() {
     cp "$SCRIPTS/deploy.sh" "$SCRIPTS/rollback.sh" "$SCRIPTS/common.sh" deploy/
     cp "$ROOT/deploy/checks/numbers.sql" "$ROOT/deploy/checks/acceptance.sql" "$ROOT/deploy/checks/OPS-1.sql" "$ROOT/deploy/checks/OPS-1.expected" "$ROOT/deploy/checks/db-image-indexes.sql" deploy/checks/
     cp "$ROOT/deploy/app/docker-compose.yml" "$ROOT/deploy/app/postgres-init.sh" deploy/app/
-    cp "$ROOT/deploy/finance.caddy" deploy/
+    cp "$ROOT/deploy/finance.caddy" "$ROOT/deploy/finance-zettelkast.caddy" deploy/
     cp "$ROOT/deploy/pg-backup/finance.conf" deploy/pg-backup/
     for f in "$ROOT"/backend/src/main/resources/db/migration/V*__*.sql; do
       name=$(basename "$f")
@@ -437,7 +437,7 @@ case_happy_path() {
     '^docker compose up -d --no-deps api web$' \
     '^docker inspect -f \{\{\.State\.Health\.Status\}\} finance-tracker-api$' \
     '^docker image prune -f$' \
-    '^curl .*https://app\.finance-nl\.com/privacy$' \
+    '^curl .*https://finance\.zettelkast\.com/privacy$' \
     '^docker builder prune -f --filter until=72h --reserved-space 3GB$' \
     'psql .* -c SELECT version .*app.flyway_schema_history' \
     '^docker compose logs --no-log-prefix --timestamps --since .* api$' \
@@ -980,10 +980,32 @@ case_verify_read_only() {
   check "the D-25 line of the current start" out_has '"Family ledgers (D-25): off; the family endpoints answer 404" at 2026-10-01T16:56:46Z'
   check "no state-changing call" calls_lack "$STATE_CHANGING|^systemctl|^pg-restore-test|^curl .*api\.github\.com"
   check "only reads: inspect, logs, read-only psql, version" calls_lack '^docker (compose (build|up|config|ps)|exec|tag|rmi)'
-  check "the pages read (F7b), each once, by GET" [ "$(count_calls '^curl -sS --max-time 15 -o .* -w %\{http_code\} https://app\.finance-nl\.com/')" -eq 5 ]
-  check "the pages reported OK" out_has "5 of 5 as expected through https://app.finance-nl.com"
+  check "the pages read (F7b), each once, by GET" [ "$(count_calls '^curl -sS --max-time 15 -o .* -w %\{http_code\} https://finance\.zettelkast\.com/')" -eq 5 ]
+  check "the pages reported OK" out_has "5 of 5 as expected through https://finance.zettelkast.com"
   check "the state folder unchanged" [ "$before" = "$after" ]
   check "HEAD unchanged" head_is "$SHA_D"
+}
+
+# DOM-1b: the pages are read through the app's new host, from deploy/finance-zettelkast.caddy; finance.caddy (the old
+# host's live file, app.finance-nl.com) is not read for it.
+case_site_host_is_the_new_host() {
+  setup_case
+  local host
+  # shellcheck source=/dev/null  # the scripts under test, from SCRIPTS
+  host=$(set +eu; DEPLOY_REPO_DIR=$C/server; source "$SCRIPTS/common.sh"; common_settings; site_host)
+  echo "site_host: $host" >"$C/out"
+  check "site_host gives finance.zettelkast.com" [ "$host" = finance.zettelkast.com ]
+  check "finance.caddy still names the old host" grep -qx 'app.finance-nl.com {' "$C/server/deploy/finance.caddy"
+}
+
+# DOM-1b: without deploy/finance-zettelkast.caddy no page is read and the line names that file.
+case_pages_not_checked_without_the_new_site_file() {
+  setup_case
+  rm -f "${C:?}/server/deploy/finance-zettelkast.caddy"
+  run_deploy verify OPS-1
+  check "exit code not 0" rc_not
+  check "names the file" out_has "not checked: no site host in deploy/finance-zettelkast.caddy"
+  check "no page read" calls_lack '^curl -sS --max-time 15'
 }
 
 case_verify_warns_without_switch_line() {
@@ -1547,8 +1569,8 @@ case_rollback_rolls_back() {
   check "last-good is D again" last_good_is "$SHA_D"
   check "history: rolled back from E to D" in_order_file "$C/state/history" " rolled-back-from $SHA_E " " rollback-to $SHA_D "
   check "says how to go forward" out_has "git checkout main, then deploy/deploy.sh run"
-  check "the pages checked after the restart (F7b)" in_order '^docker compose up -d --no-deps api web$' '^curl .*https://app\.finance-nl\.com/privacy$'
-  check "the pages in the summary" file_has "$(latest_run)/summary.txt" "Pages: 5 of 5 as expected through https://app.finance-nl.com"
+  check "the pages checked after the restart (F7b)" in_order '^docker compose up -d --no-deps api web$' '^curl .*https://finance\.zettelkast\.com/privacy$'
+  check "the pages in the summary" file_has "$(latest_run)/summary.txt" "Pages: 5 of 5 as expected through https://finance.zettelkast.com"
   type_at_terminal "ROLLBACK ${SHA_C:0:7}"
   run_rollback "${SHA_C:0:7}"
   check "no second rollback past D: nothing recorded before D" out_has "no good deploy before"
@@ -1997,11 +2019,11 @@ case_run_fails_on_a_page() {
   deploy_e
   failed_after_merge "a page isn't as expected"
   check "at the page step, after health" out_has 'FAILED at "3.6 Deploy: the pages"'
-  check "the pages read after the start" in_order '^docker compose up -d --no-deps api web$' '^curl .*https://app\.finance-nl\.com/$'
+  check "the pages read after the start" in_order '^docker compose up -d --no-deps api web$' '^curl .*https://finance\.zettelkast\.com/$'
   check "names /privacy and its status" out_has "/privacy: 403, NOT 200"
   check "the others as expected" out_has "/privacy.html: 200, with <h1>Privacy policy</h1>"
   check "the guidance" out_has "The site may still work, but this deploy isn't good: don't run deploy.sh finish."
-  check "the summary names the page" file_has "$(latest_run)/summary.txt" "Pages: FAILED through https://app.finance-nl.com: /privacy 403"
+  check "the summary names the page" file_has "$(latest_run)/summary.txt" "Pages: FAILED through https://finance.zettelkast.com: /privacy 403"
   run_deploy verify OPS-1
   check "verify: exit code 1" rc_is 1
   check "verify: a problem" out_has "PROBLEM: a page isn't as expected"
@@ -2020,13 +2042,13 @@ case_finish_records_failed_pages_without_asking() {
   type_at_terminal yes yes
   run_deploy finish
   check "exit code 3" rc_is 3
-  check "the pages before the questions" out_has "Pages: FAILED through https://app.finance-nl.com: /privacy 403"
+  check "the pages before the questions" out_has "Pages: FAILED through https://finance.zettelkast.com: /privacy 403"
   check "never asks about the browser checks" out_lacks "Did the browser checks pass?"
   check "says why" out_has "The page checks failed: the browser checks are recorded as NOT passed, without asking."
   check "asks the smoke test" out_has "Did the smoke test pass?"
   local summary
   summary=$(latest_run)/summary.txt
-  check "recorded as not passed, without asking" grep -qE '^Browser checks: NOT passed \(the page checks failed: FAILED through https://app\.finance-nl\.com: /privacy 403\), recorded at 20[0-9-]{8}T[0-9:]{8}Z without asking$' "$summary"
+  check "recorded as not passed, without asking" grep -qE '^Browser checks: NOT passed \(the page checks failed: FAILED through https://finance\.zettelkast\.com: /privacy 403\), recorded at 20[0-9-]{8}T[0-9:]{8}Z without asking$' "$summary"
   check "the smoke test's answer" grep -q '^Smoke test: passed' "$summary"
   check "the pages at finish" file_has "$summary" "Pages at finish: FAILED"
   check "not passed" out_has "NOT PASSED: the browser checks."
@@ -2051,7 +2073,7 @@ case_build_cache_pruned_after_success() {
   check "exit code 0" rc_is 0
   check "pruned after the pages, before Flyway's read" in_order \
     '^docker compose up -d --no-deps api web$' \
-    '^curl .*https://app\.finance-nl\.com/privacy$' \
+    '^curl .*https://finance\.zettelkast\.com/privacy$' \
     '^docker builder prune -f --filter until=72h --reserved-space 3GB$' \
     'psql .* -c SELECT version .*app.flyway_schema_history'
   check "the step is named" out_has "3.7 Deploy: the build cache"
@@ -2173,8 +2195,8 @@ case_rollback_reports_a_failing_page() {
   type_at_terminal "ROLLBACK ${SHA_D:0:7}"
   run_rollback "${SHA_D:0:7}"
   check "rolled back: exit code 0" rc_is 0
-  check "a warning" out_has "WARNING: a page isn't as expected after the rollback: FAILED through https://app.finance-nl.com: /privacy 403"
-  check "the summary" file_has "$(latest_run)/summary.txt" "Pages: FAILED through https://app.finance-nl.com: /privacy 403"
+  check "a warning" out_has "WARNING: a page isn't as expected after the rollback: FAILED through https://finance.zettelkast.com: /privacy 403"
+  check "the summary" file_has "$(latest_run)/summary.txt" "Pages: FAILED through https://finance.zettelkast.com: /privacy 403"
   check "status rolled-back" status_is rolled-back
 }
 
@@ -2219,9 +2241,9 @@ case_large_pages_pass() {
   deploy_e
   check "deployed" rc_is 0
   check "the stub's pages are over 1 MB" bash -c "[ \$(stat -c %s '$STUB_STATE/page-filler') -gt 1048576 ]"
-  check "every page with its text" out_has "5 of 5 as expected through https://app.finance-nl.com"
+  check "every page with its text" out_has "5 of 5 as expected through https://finance.zettelkast.com"
   run_deploy verify OPS-1
-  check "verify: the pages too" out_has "Pages: 5 of 5 as expected through https://app.finance-nl.com"
+  check "verify: the pages too" out_has "Pages: 5 of 5 as expected through https://finance.zettelkast.com"
 }
 
 # switch on refuses while a page fails, before its question, with nothing changed (D-41).
@@ -2232,7 +2254,7 @@ case_switch_on_refuses_on_a_failed_page() {
   run_deploy switch on
   check "exit code not 0" rc_not
   check "REFUSED at the pages" out_has 'REFUSED at "1.7 Preflight: the pages"'
-  check "names the page and D-41" out_has "a page isn't as expected (FAILED through https://app.finance-nl.com: /privacy 403): family budgets aren't switched on while a page of the list fails (D-41)"
+  check "names the page and D-41" out_has "a page isn't as expected (FAILED through https://finance.zettelkast.com: /privacy 403): family budgets aren't switched on while a page of the list fails (D-41)"
   check "says nothing changed" out_has "Nothing changed: .env untouched, api not restarted."
   check "never asked" out_lacks "Type SWITCH ON"
   check ".env unchanged" same_file "$C/server/deploy/app/.env" "$C/env.orig"
@@ -2250,7 +2272,7 @@ case_switch_off_goes_on_despite_a_failed_page() {
   run_deploy switch on
   check "on: exit code 0" rc_is 0
   check "on: the pages checked before the confirmation" in_order_file "$C/out" "== 1.7 Preflight: the pages" \
-    "Pages: 5 of 5 as expected through https://app.finance-nl.com" "== 2. Confirmation"
+    "Pages: 5 of 5 as expected through https://finance.zettelkast.com" "== 2. Confirmation"
   check "on: the pages in the summary" file_has "$(latest_run)/summary.txt" "Pages before the switch: 5 of 5 as expected"
   sleep 1
   fixture pages "/privacy 403"
@@ -2263,7 +2285,7 @@ case_switch_off_goes_on_despite_a_failed_page() {
   check "off: asked" out_has "Type SWITCH OFF"
   check "off: .env false" file_has "$C/server/deploy/app/.env" "FAMILY_LEDGERS_ENABLED=false"
   check "off: api restarted" calls_have '^docker compose up -d --no-deps api$'
-  check "off: the pages in the summary" file_has "$(latest_run)/summary.txt" "Pages before the switch: FAILED through https://app.finance-nl.com: /privacy 403"
+  check "off: the pages in the summary" file_has "$(latest_run)/summary.txt" "Pages before the switch: FAILED through https://finance.zettelkast.com: /privacy 403"
   check "off: status switch-off" status_is switch-off
 }
 
@@ -4105,7 +4127,7 @@ CASES=(
   script_replaced_mid_run
   secret_never_printed
   finish_records_answers finish_reports_family_difference
-  verify_read_only verify_warns_without_switch_line verify_reports_stage_diff
+  verify_read_only site_host_is_the_new_host pages_not_checked_without_the_new_site_file verify_warns_without_switch_line verify_reports_stage_diff
   refuse_role_missing refuse_role_superuser refuse_role_may_write
   adopt_after_a_harmless_stop adopt_nothing_to_adopt
   switch_on_and_off switch_wrong_confirmation switch_secret_never_printed switch_failure_prints_the_way_back

@@ -1,0 +1,15 @@
+# The old app host after the move (DOM-1b): https://app.finance-nl.com only sends on to the same path and query at
+# https://finance.zettelkast.com. Installed in the window with caddy-site install in place of the live
+# /opt/caddy-sites/finance.caddy (same base name, so one step replaces it); deploy/finance.caddy is the way back.
+# 307 for now (D-1546): browsers cache a 308, which would defeat a rollback; it becomes 308 after the January import.
+app.finance-nl.com {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		-Via
+	}
+
+	redir https://finance.zettelkast.com{uri} 307
+}

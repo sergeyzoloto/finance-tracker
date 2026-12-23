@@ -164,6 +164,11 @@ mutation "let finish ask despite a failed page check" \
   '  if [ "$pages" = passed ]; then' '  if true; then' \
   finish_records_failed_pages_without_asking
 
+# DOM-1b: the page checks' host read from finance.caddy (the old host) again, not from finance-zettelkast.caddy.
+mutation_in common.sh "read the site host from finance.caddy" \
+  '"$REPO_DIR/deploy/finance-zettelkast.caddy" 2>/dev/null' '"$REPO_DIR/deploy/finance.caddy" 2>/dev/null' \
+  site_host_is_the_new_host verify_read_only
+
 # F7b: /privacy, the page F7's deploy lost, dropped from the one list.
 mutation_in common.sh "drop /privacy from the pages" \
   $'  \'/privacy|200|<h1>Privacy policy</h1>\'\n' '' \

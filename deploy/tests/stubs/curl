@@ -4,7 +4,8 @@
 #     the older scripts' cases run), or since OPS-3 a check suite's when fixtures/suite.<id> doesn't give that suite's;
 #   - the runs of the workflow CI for a commit (since OPS-3) from fixtures/runs, or by default one run of
 #     .github/workflows/ci.yml whose check suite is 101;
-#   - the site's pages (https://app.finance-nl.com/…, F7b) with the body the deploy scripts look for and 200, or with
+#   - the site's pages (https://finance.zettelkast.com/…, F7b; https://app.finance-nl.com/… for the older scripts the
+#     cases take from git, which read deploy/finance.caddy) with the body the deploy scripts look for and 200, or with
 #     the status fixtures/pages gives the path ("<path> <status>" lines; any other status gets nginx's error page).
 #     The body goes to -o's file and, with -w '%{http_code}', the status to stdout. Without -o the body goes to
 #     stdout. A page with 200 is over 1 MB, with its text near the start (F7b): a reader that stops at the text, as
@@ -43,8 +44,8 @@ case $url in
     [ -f "$f.$n" ] && f=$f.$n
     cat "$f"
     ;;
-  https://app.finance-nl.com/*)
-    path=/${url#https://app.finance-nl.com/}
+  https://finance.zettelkast.com/* | https://app.finance-nl.com/*)
+    path=/${url#https://*/}
     out=/dev/stdout status_out=no
     while [ $# -gt 0 ]; do
       [ "$1" = -o ] && { out=$2; shift; }

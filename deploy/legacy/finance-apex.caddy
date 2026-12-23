@@ -1,0 +1,28 @@
+# The old apex and www after the move (DOM-1b): https://finance-nl.com and https://www.finance-nl.com only send on to
+# the same path and query at https://finance.zettelkast.com. Installed in the window with caddy-site install in place
+# of the live /opt/caddy-sites/finance-apex.caddy (same base name, so one step replaces it); deploy/finance-apex.caddy
+# is the way back. 307 for now (D-1546): browsers cache a 308, which would defeat a rollback; it becomes 308 after the
+# January import. The domain and its mail stay (D-1548); only the sites move.
+finance-nl.com {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		-Via
+	}
+
+	redir https://finance.zettelkast.com{uri} 307
+}
+
+www.finance-nl.com {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		-Via
+	}
+
+	redir https://finance.zettelkast.com{uri} 307
+}

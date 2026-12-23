@@ -3,6 +3,37 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-23 · DOM-1b: configurable issuer and public URL, site files for zettelkast.com (D-1545..D-1548)
+
+Not committed yet.
+
+**Changes**
+- `deploy/app/docker-compose.yml`, service `api` only: `KEYCLOAK_ISSUER_URL` and `APP_PUBLIC_URL` now come from `.env`, with the defaults `https://auth.finance-nl.com/realms/myapps` and `https://app.finance-nl.com`. Neither line is in `.env` until the cutover window, so nothing changes on deploy.
+- New `deploy/finance-zettelkast.caddy`: a copy of `finance.caddy` for `finance.zettelkast.com`. Its CSP `form-action` names both Keycloak hosts.
+- New `deploy/legacy/finance.caddy` and `deploy/legacy/finance-apex.caddy`: 307 redirects to `https://finance.zettelkast.com{uri}`, with the HSTS, nosniff and Referrer-Policy headers.
+- `deploy/finance.caddy` and `deploy/finance-apex.caddy` are unchanged.
+- `deploy/common.sh`: `site_host` reads `finance-zettelkast.caddy`. Tests, the curl stub and a new mutation in `deploy/tests/` were updated or added.
+- `deploy/check-site.sh`: checks four states with `KC_DOMAIN` and `KC_DOMAIN_ALT`, runs `caddy fmt` on every file and compares the new file's headers with `finance.caddy`'s.
+- New `PublicAddressConfigurationTests`, listed in `docs/claude/test-catalog.md`.
+- `deploy/RUNBOOK.md`: a new section, "Move to zettelkast.com".
+- D-1545..D-1548 in `docs/family-budget/requirements.md`.
+- No migration and no new check set: this deploys with stage HIST-5 (D-1543).
+
+**Verified**
+- `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1` (quick tier): exit 0. Tests run: 1190, Failures: 0, Errors: 0, Skipped: 0. 555 s.
+- `deploy/check-site.sh`: exit 0, all four states valid.
+- `deploy/tests/run.sh`: exit 0, 174 passed, 0 failed.
+- `deploy/tests/mutate.sh`: exit 0, every mutation caught.
+- `deploy/tests/runbook-test.sh`: exit 0.
+- ShellCheck v0.11.0: exit 0.
+- `docker compose config`: the old addresses without the two variables, the new ones with them set.
+
+**Open**
+- The page checks now go to `finance.zettelkast.com`, so DNS and the new site file must be live before this commit's `deploy.sh run`.
+- The Keycloak client `finance-tracker` needs the new host in its redirect URIs and post-logout redirect URIs.
+- Reviewer's minors, left for later: `check-site.sh` compares only the header block of the new file and not the legacy files' headers; the runbook section gives no exact server commands for the window; a login in progress when the legacy redirect goes in fails once.
+- DOM-2: the monitor, e2e targets, privacy page, README, `Settings.tsx` text and the defaults.
+
 ## 2026-12-10 · RUNBOOK-UX18 follow-up: the 2026-12-10 reboot recorded (D-1544)
 
 Not committed yet.

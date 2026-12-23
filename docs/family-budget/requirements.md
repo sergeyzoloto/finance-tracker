@@ -1934,3 +1934,7 @@ HIST-4 family part, book snapshots (design, ADR 0006 section 15, 2026-11-26):
 - D-1542 (the owner) Before deploy, the History page's layout is verified by automated checks on populated states, at 1280, 768 and 375 px and in all three themes, instead of manual checks (UX-18c).
 - D-1543 (the owner) The stage argument of `deploy.sh run` names a check set in `deploy/checks/`; batches without migrations use the latest existing set (currently HIST-5).
 - D-1544 (the owner) The 2026-10-02 F7 row (`f0425c0`) stays in the live "Deployed revisions" table, as in the previous archiving commit.
+- D-1545 (the owner) The move from finance-nl.com to zettelkast.com (app `finance.zettelkast.com`, Keycloak `auth.zettelkast.com`) happens in one cutover window, before the January import (DOM-1b).
+- D-1546 (the owner) The old hosts (`app.finance-nl.com`, `finance-nl.com`, `www.finance-nl.com`) redirect to the new app with 307 for now; they become 308 after the January import, because browsers cache a 308 and it would defeat a rollback.
+- D-1547 (the owner) Keycloak never answers under two issuers: its second host name only redirects to the one it answers under (auth server, `KC_DOMAIN_ALT`).
+- D-1548 (the owner) The domain finance-nl.com and its mail stay; only the sites move.

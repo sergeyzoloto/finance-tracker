@@ -2644,6 +2644,27 @@ Since WEB-1 (D-983) the apex and www are a second site file, `deploy/finance-ape
 To take the site offline, **on the server**: `caddy-site remove finance`. It keeps the file in
 `/root/caddy-sites-removed/`; the auth server's `PRODUCTION.md`, "Remove a site", has the rest.
 
+## Move to zettelkast.com
+
+DOM-1b (D-1545 to D-1548). The app moves from `https://app.finance-nl.com` to `https://finance.zettelkast.com`, Keycloak from `https://auth.finance-nl.com` to `https://auth.zettelkast.com`; the old hosts redirect to the new app. DOM-1b changes nothing for users when deployed: every default stays the old address. It deploys with the stage HIST-5 (D-1543): no migration, no new check set.
+
+The files:
+
+- `deploy/finance-zettelkast.caddy`: the app at `finance.zettelkast.com`, installed next to the live files with `caddy-site install` before the window. Its CSP's form-action names both Keycloak hosts. `deploy.sh`'s page checks read their host from this file since DOM-1b, so it is live (DNS and the installed file) before DOM-1b's `deploy.sh run`, or that run's page checks fail.
+- `deploy/legacy/finance.caddy` and `deploy/legacy/finance-apex.caddy`: the old hosts, only a 307 to `https://finance.zettelkast.com` with the same path and query (D-1546). Their base names are the live files', so `caddy-site install` replaces each in one step; `deploy/finance.caddy` and `deploy/finance-apex.caddy` (unchanged) are the way back.
+- `deploy/check-site.sh` validates the four states (before; Keycloak moved; the old app host redirecting; every old host redirecting) with the auth server's Caddyfile at DOM-1a or later.
+
+In the window, after Keycloak's host is swapped (auth server, `KC_DOMAIN` and `KC_DOMAIN_ALT`), the owner adds two lines to `deploy/app/.env` by hand, recreates only the api, and installs the two legacy files:
+
+```
+KEYCLOAK_ISSUER_URL=https://auth.zettelkast.com/realms/myapps
+APP_PUBLIC_URL=https://finance.zettelkast.com
+```
+
+Without them `deploy/app/docker-compose.yml` gives the api the old addresses.
+
+**Warning:** after the window, never roll the app back to a commit before DOM-1b: the old issuer is fixed in that commit's compose file, so the api would reject every token of the moved Keycloak. Roll the domain back first (Keycloak's host, the two `.env` lines, the live site files), then the app.
+
 ## Delete a user
 
 For someone who asks for their account to be deleted (the privacy policy: "your login account is

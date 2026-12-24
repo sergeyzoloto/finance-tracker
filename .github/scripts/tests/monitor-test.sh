@@ -137,6 +137,7 @@ expect "no server at all" 1 '^FAIL  the app.s page: .*: no answer' '^FAIL  the r
   '^FAIL  auth.s certificate: localhost: the TLS handshake' '^5 check\(s\) failed\.$' --
 
 # The defaults name production's hosts since DOM-2 (zettelkast.com; the old finance-nl.com hosts only redirect).
+# shellcheck disable=SC2016  # the defaults are matched as literal text, so nothing in them may expand
 for line in 'APP=${MONITOR_APP:-https://finance.zettelkast.com}' 'AUTH=${MONITOR_AUTH:-https://auth.zettelkast.com}' \
     'ISSUER=${MONITOR_ISSUER:-https://auth.zettelkast.com/realms/myapps}'; do
   if grep -qxF -- "$line" "$MONITOR"; then

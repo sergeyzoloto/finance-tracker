@@ -7,11 +7,11 @@ export const PRIVACY_URL = '/privacy'
 export const SOURCE_URL = 'https://github.com/sergeyzoloto/finance-tracker'
 /** The operator's address in the privacy policy, for requests such as deleting a login account. */
 export const CONTACT_EMAIL = 'serge@finance-nl.com'
-/** The author's page (D-979), the third link of both footers. */
-export const AUTHOR_URL = 'https://cv-zoloto.pages.dev/'
+/** The author's page (D-979; at cv.zettelkast.com since DOM-2), the third link of both footers. */
+export const AUTHOR_URL = 'https://cv.zettelkast.com/'
 
 /**
- * Whether a host is the apex of the site, such as `finance-nl.com`: a name of exactly two labels (D-980). The app's
+ * Whether a host is the apex of the site, such as `finance-nl.com` (kept for a domain rollback, DOM-2): a name of exactly two labels (D-980). The app's
  * host, `localhost` (dev stack, e2e) and an IP address are not, so they keep behaving as before. The only place that
  * tests it.
  */

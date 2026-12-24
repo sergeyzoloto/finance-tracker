@@ -31,7 +31,7 @@ docker stop finance-tracker-import-db   # --rm deletes it with its data
 
 `--user-sub` is the owner's Keycloak user id, the `sub` claim that every ledger row is keyed by (rule 11). Import with the production sub. The dev Keycloak's users have different ids. To find it:
 
-- **Admin console:** open realm `myapps`, go to Users, open the owner's user, and copy the **ID** field. For production, that is `https://auth.finance-nl.com`, reachable only from allowlisted IPs, with OTP.
+- **Admin console:** open realm `myapps`, go to Users, open the owner's user, and copy the **ID** field. For production, that is `https://auth.zettelkast.com`, reachable only from allowlisted IPs, with OTP.
 - **The app's database,** once the owner has signed in to the app: `SELECT keycloak_id FROM app.users WHERE email = '<owner email>';`. Sign-in creates this row and stores the `sub` as `keycloak_id`.
 
 ## How to run tests

@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Everything the app keeps about one user, as a whole: the person, not one of their ledgers. Callers pass the user id,
- * the Keycloak "sub" claim (rule 11). The login account itself belongs to the login service, auth.finance-nl.com, and
+ * the Keycloak "sub" claim (rule 11). The login account itself belongs to the login service, auth.zettelkast.com, and
  * nothing here touches it.
  */
 @Service

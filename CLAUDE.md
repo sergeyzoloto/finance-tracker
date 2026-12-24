@@ -1,6 +1,6 @@
 # Finance Tracker
 
-Double-entry personal finance app: Spring Boot 3.5 / Java 21 / Spring Data JDBC / Flyway / PostgreSQL 17 backend, React 19 + Vite + TypeScript frontend, Keycloak (BFF) auth, and a family-budget feature behind the switch `app.family.enabled`. Production: https://app.finance-nl.com (the auth server's shared Hetzner host).
+Double-entry personal finance app: Spring Boot 3.5 / Java 21 / Spring Data JDBC / Flyway / PostgreSQL 17 backend, React 19 + Vite + TypeScript frontend, Keycloak (BFF) auth, and a family-budget feature behind the switch `app.family.enabled`. Production: https://finance.zettelkast.com (the auth server's shared Hetzner host; the old finance-nl.com hosts only redirect).
 
 Detail lives outside this file and loads only when needed. Read the file named below before working in that area; never read them all.
 

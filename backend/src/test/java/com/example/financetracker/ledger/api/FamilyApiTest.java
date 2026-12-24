@@ -175,7 +175,7 @@ abstract class FamilyApiTest extends LedgerApiTest {
      */
     protected String newInvite(String owner, String request) throws IOException {
         String link = created(post(owner, uri + "/invites", request)).get("link").asText();
-        assertThat(link).startsWith("https://app.finance-nl.com/invite#");
+        assertThat(link).startsWith("https://finance.zettelkast.com/invite#");
         return link.substring(link.indexOf('#') + 1);
     }
 

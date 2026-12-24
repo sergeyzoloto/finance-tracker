@@ -19,7 +19,7 @@ class UserDataController {
 
     /**
      * Deletes everything the user has in this app, in one transaction. The next request starts them again with the
-     * starter ledger, as a new user. The login account on auth.finance-nl.com stays.
+     * starter ledger, as a new user. The login account on auth.zettelkast.com stays.
      */
     @DeleteMapping("/api/me/data")
     @ResponseStatus(HttpStatus.NO_CONTENT)

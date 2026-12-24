@@ -9,8 +9,8 @@ class AccountUrlTests {
 
     @Test
     void theConsoleOfTheIssuersRealmWithThisClientAsReferrer() {
-        assertThat(MeController.accountUrl("https://auth.finance-nl.com/realms/myapps", "finance-tracker"))
-                .isEqualTo("https://auth.finance-nl.com/realms/myapps/account?referrer=finance-tracker");
+        assertThat(MeController.accountUrl("https://auth.zettelkast.com/realms/myapps", "finance-tracker"))
+                .isEqualTo("https://auth.zettelkast.com/realms/myapps/account?referrer=finance-tracker");
         assertThat(MeController.accountUrl("http://localhost:8080/realms/myapps/", "finance-tracker"))
                 .isEqualTo("http://localhost:8080/realms/myapps/account?referrer=finance-tracker");
     }

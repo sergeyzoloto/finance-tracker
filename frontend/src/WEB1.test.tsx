@@ -20,6 +20,7 @@ describe('the host test (D-980)', () => {
   it('knows the apex by its two labels and nothing else', () => {
     expect(isApexHost('finance-nl.com')).toBe(true)
     expect(isApexHost('app.finance-nl.com')).toBe(false)
+    expect(isApexHost('finance.zettelkast.com')).toBe(false)
     expect(isApexHost('www.finance-nl.com')).toBe(false)
     expect(isApexHost('localhost')).toBe(false)
     expect(isApexHost('127.0.0.1')).toBe(false)
@@ -30,6 +31,8 @@ describe('the host test (D-980)', () => {
 
 describe('the sign-in hint (D-981)', () => {
   it('is a session cookie on the parent domain, Secure on https, removed with Max-Age 0', () => {
+    expect(sessionCookie({ hostname: 'finance.zettelkast.com', protocol: 'https:' }, true))
+      .toBe('ft_session=1; Path=/; SameSite=Lax; Domain=zettelkast.com; Secure')
     expect(sessionCookie({ hostname: 'app.finance-nl.com', protocol: 'https:' }, true))
       .toBe('ft_session=1; Path=/; SameSite=Lax; Domain=finance-nl.com; Secure')
     expect(sessionCookie({ hostname: 'app.finance-nl.com', protocol: 'https:' }, false))
@@ -76,7 +79,7 @@ describe('the apex branch (D-980)', () => {
 
   it('is no branch at all on the app’s host, localhost or an address', () => {
     const replace = vi.fn()
-    for (const hostname of ['app.finance-nl.com', 'localhost', '127.0.0.1']) {
+    for (const hostname of ['finance.zettelkast.com', 'app.finance-nl.com', 'localhost', '127.0.0.1']) {
       expect(startApex({ hostname, replace }, 'ft_session=1')).toBeNull()
     }
     expect(replace).not.toHaveBeenCalled()
@@ -87,7 +90,7 @@ describe('the footers (D-979)', () => {
   it('end with the author’s link, in the landing page and in the app', () => {
     const { unmount } = render(<Landing />)
     expect(screen.getByRole('link', { name: 'Sergey Zolotko' }).getAttribute('href')).toBe(AUTHOR_URL)
-    expect(AUTHOR_URL).toBe('https://cv-zoloto.pages.dev/')
+    expect(AUTHOR_URL).toBe('https://cv.zettelkast.com/')
     expect(document.querySelector('footer')!.textContent).toContain('Privacy policy · Source code · Sergey Zolotko')
     unmount()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })))

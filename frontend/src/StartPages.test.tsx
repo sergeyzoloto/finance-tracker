@@ -116,7 +116,7 @@ describe('Settings', () => {
   it('says that the login account stays and how to have it deleted', () => {
     renderSettings()
 
-    expect(screen.getByText(/lives on auth.finance-nl.com/)).toBeDefined()
+    expect(screen.getByText(/lives on auth\.zettelkast\.com/)).toBeDefined()
     expect(screen.getByRole('link', { name: 'serge@finance-nl.com' }).getAttribute('href')).toBe('mailto:serge@finance-nl.com')
     expect(screen.getByRole('link', { name: 'privacy policy' }).getAttribute('href')).toBe('/privacy')
   })

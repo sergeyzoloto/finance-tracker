@@ -261,7 +261,7 @@ describe('the owners’ invites', () => {
   })
 
   it('creates a link for someone new and one to take a place from a date, each shown once with a copy button', async () => {
-    const created: CreatedInvite = { ...invites[0], id: 4, kind: 'NEW_MEMBER', seat: undefined, joinDate: undefined, link: 'https://app.finance-nl.com/invite#' + TOKEN }
+    const created: CreatedInvite = { ...invites[0], id: 4, kind: 'NEW_MEMBER', seat: undefined, joinDate: undefined, link: 'https://finance.zettelkast.com/invite#' + TOKEN }
     const write = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
     const calls = stubApi({

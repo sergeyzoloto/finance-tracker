@@ -207,7 +207,7 @@ describe('the production runner, with fakes', () => {
     const { d, lines } = deps({ commit: () => ({ commit: 'a'.repeat(40), clean: false }) })
     await main(d)
     const banner = lines[0]
-    for (const part of ['https://app.finance-nl.com', 'e2e-a (e2e-a@finance-nl.com)', 'e2e-b (e2e-b@finance-nl.com)',
+    for (const part of ['https://finance.zettelkast.com', 'e2e-a (e2e-a@finance-nl.com)', 'e2e-b (e2e-b@finance-nl.com)',
       'E2E_FAMILY: on', `${'a'.repeat(40)} (TREE NOT CLEAN`]) assert.ok(banner.includes(part), part)
     for (const secret of [FAKE_A, FAKE_B]) assert.ok(!lines.join('\n').includes(secret))
   })
@@ -232,6 +232,14 @@ describe('the targets', () => {
     assert.throws(() => requireLocalOnly({ ...LOCAL, app: 'https://app.finance-nl.com' }), /names app.finance-nl.com/)
     assert.throws(() => requireLocalOnly({ ...LOCAL, keycloak: 'http://192.168.1.2:8080' }), /names 192.168.1.2/)
     assert.throws(() => requireLocalOnly({ ...LOCAL, hosts: ['localhost', 'auth.finance-nl.com'] }), /auth.finance-nl.com/)
+    assert.throws(() => requireLocalOnly(PROD), /names finance.zettelkast.com/)
+  })
+
+  test('production is zettelkast.com; the old finance-nl.com hosts are allowed only as redirects (DOM-2)', () => {
+    assert.equal(PROD.app, 'https://finance.zettelkast.com')
+    assert.equal(PROD.keycloak, 'https://auth.zettelkast.com')
+    assert.deepEqual([...PROD.hosts].sort(), ['app.finance-nl.com', 'auth.finance-nl.com', 'auth.zettelkast.com',
+      'finance-nl.com', 'finance.zettelkast.com', 'www.finance-nl.com'])
   })
 })
 
@@ -259,7 +267,7 @@ describe('the summary (guard 9)', () => {
 
   test('says everything the chat needs', () => {
     const text = formatSummary(summary)
-    for (const part of ['Start:     2026-10-05T10:00:00Z', 'End:       2026-10-05T10:03:10Z', 'Target:    https://app.finance-nl.com',
+    for (const part of ['Start:     2026-10-05T10:00:00Z', 'End:       2026-10-05T10:03:10Z', 'Target:    https://finance.zettelkast.com',
       `${'c'.repeat(40)} (clean tree)`, 'E2E_FAMILY: on', 'pages      passed   4.2 s  (2 tests)', 'family F7  passed   61.0 s',
       'e2e-a: sign-in checked; cleanup deleted', 'Artifacts: /home/owner/.cache', 'Result:    PASSED']) assert.ok(text.includes(part), part)
   })

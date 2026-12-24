@@ -132,7 +132,7 @@ When you use "Delete all my data", your personal budget is deleted entirely. In 
 - if you were its last owner, the member with an account who joined earliest becomes its owner;
 - if no other member with an account is left, the family budget is deleted.
 
-Your login account at auth.finance-nl.com stays until you ask us to delete it, as the published policy
+Your login account at auth.zettelkast.com stays until you ask us to delete it, as the published policy
 says.
 
 ## How long family records are kept

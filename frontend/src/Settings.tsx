@@ -84,7 +84,7 @@ export function DeleteAllData({ onDeleted = () => {}, familyOn = false }: {
         starts empty again, and you can load the demo data again.
       </p>
       <p className="muted">
-        Your login account is not deleted: it lives on auth.finance-nl.com, the login service. To have it deleted
+        Your login account is not deleted: it lives on auth.zettelkast.com, the login service. To have it deleted
         too, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, as the{' '}
         <a href={PRIVACY_URL}>privacy policy</a> describes.
       </p>

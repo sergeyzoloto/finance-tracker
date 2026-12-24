@@ -46,6 +46,7 @@ afterEach(() => {
 
 describe('the theme cookie (D-617)', () => {
   it('takes the parent of a host of three labels or more as its Domain, and none for fewer or an address', () => {
+    expect(cookieDomain('finance.zettelkast.com')).toBe('zettelkast.com')
     expect(cookieDomain('app.finance-nl.com')).toBe('finance-nl.com')
     expect(cookieDomain('a.app.finance-nl.com')).toBe('app.finance-nl.com')
     expect(cookieDomain('finance-nl.com')).toBeNull()
@@ -55,6 +56,8 @@ describe('the theme cookie (D-617)', () => {
   })
 
   it('is Secure on https only, a year long, Lax, on the whole site', () => {
+    expect(themeCookie('blue', { hostname: 'finance.zettelkast.com', protocol: 'https:' }))
+      .toBe('ft_theme=blue; Path=/; Max-Age=31536000; SameSite=Lax; Domain=zettelkast.com; Secure')
     expect(themeCookie('blue', { hostname: 'app.finance-nl.com', protocol: 'https:' }))
       .toBe('ft_theme=blue; Path=/; Max-Age=31536000; SameSite=Lax; Domain=finance-nl.com; Secure')
     expect(themeCookie('dark', { hostname: 'localhost', protocol: 'http:' }))
@@ -103,7 +106,7 @@ describe('the theme cookie (D-617)', () => {
 
 const ME: Me = {
   name: 'Anna', timeZone: 'UTC', today: '2026-11-13', features: { familyLedgers: true },
-  accountUrl: 'https://auth.finance-nl.com/realms/myapps/account?referrer=finance-tracker',
+  accountUrl: 'https://auth.zettelkast.com/realms/myapps/account?referrer=finance-tracker',
 }
 
 function renderApp(me: Me) {

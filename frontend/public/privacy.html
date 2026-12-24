@@ -6,7 +6,7 @@
     <title>Privacy policy · Finance Tracker</title>
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <meta name="description" content="How Finance Tracker at app.finance-nl.com handles your personal data." />
+    <meta name="description" content="How Finance Tracker at finance.zettelkast.com handles your personal data." />
     <!-- Static on purpose: readable without JavaScript and without the backend (frontend/web.conf serves it at
          /privacy). The site's Content-Security-Policy allows only this site's own styles and no inline script. -->
     <link rel="stylesheet" href="/privacy.css" />
@@ -17,12 +17,13 @@
     </header>
     <main>
       <h1>Privacy policy</h1>
-      <p class="updated">Last updated: 23 November 2026</p>
+      <p class="updated">Last updated: 24 December 2026</p>
 
       <p>
-        Finance Tracker, at app.finance-nl.com, is a personal, non-commercial portfolio project. This page explains
+        Finance Tracker, at finance.zettelkast.com, is a personal, non-commercial portfolio project. This page explains
         what personal data it processes, why, for how long, and what your rights are. It is written for the app and for
-        the login service auth.finance-nl.com that the app uses.
+        the login service auth.zettelkast.com that the app uses. The app’s former addresses, app.finance-nl.com,
+        finance-nl.com and www.finance-nl.com, and the login service’s, auth.finance-nl.com, now only send you on to the new ones.
       </p>
 
       <h2 id="controller">Who is responsible</h2>
@@ -35,7 +36,7 @@
       <h2 id="data">What data is processed</h2>
       <h3>Your login account</h3>
       <p>
-        Your account is held by the login service, auth.finance-nl.com. It stores your email address, your name, a
+        Your account is held by the login service, auth.zettelkast.com. It stores your email address, your name, a
         hash of your password if you set one, and whether your email address is verified. If you sign in with Google
         or GitHub, it also stores your user id at that provider (for GitHub, your username) and the name and email
         address the provider shares.
@@ -235,7 +236,7 @@
         <li>if no other member with an account is left, the family budget is deleted.</li>
       </ul>
       <p>
-        Your login account at auth.finance-nl.com stays until you ask us to delete it, as the published policy says.
+        Your login account at auth.zettelkast.com stays until you ask us to delete it, as the published policy says.
       </p>
       <h3 id="family-retention">How long family records are kept</h3>
       <p>
@@ -347,15 +348,18 @@
         <li>the login service’s session cookies, which keep you signed in there;</li>
         <li>
           the theme cookie (<code>ft_theme</code>), which holds only the theme you chose in Settings (Blue, Light or
-          Dark), so that the login pages at auth.finance-nl.com show the same theme. It is set only once you choose a
-          theme, lasts a year from your last visit, and is sent only to finance-nl.com’s own sites; nothing on the
-          servers reads it.
+          Dark), so that the login pages at auth.zettelkast.com show the same theme. It is set only once you choose a
+          theme and lasts a year from your last visit. It is set for zettelkast.com, so your browser sends it to all
+          of zettelkast.com’s sites, such as the author’s CV at cv.zettelkast.com and other apps there in the future;
+          nothing on the servers reads it.
         </li>
         <li>
           the sign-in hint cookie (<code>ft_session</code>), which holds only the value 1 and nothing about you. The
-          app sets it when you are signed in, so that finance-nl.com, the address without “app.”, can send you on to the
-          app instead of showing its start page. It is removed when you sign out or your session is no longer valid,
-          ends when you close your browser, and is sent only to finance-nl.com’s own sites; nothing on the servers
+          app sets it when you are signed in. It was made for a start page at the address without the app’s name,
+          which sent a signed-in browser on to the app; since the move to zettelkast.com there is no such page, so
+          nothing uses it now. It is removed when you sign out or your session is no longer valid and ends when you
+          close your browser. It is set for zettelkast.com, so your browser sends it to all of zettelkast.com’s sites,
+          such as the author’s CV at cv.zettelkast.com and other apps there in the future; nothing on the servers
           reads it, and it signs nobody in.
         </li>
       </ul>
@@ -470,7 +474,7 @@
         <li><strong>access</strong> the personal data held about you;</li>
         <li>
           have it <strong>corrected</strong>: you can change your profile data yourself in the login service’s
-          <a href="https://auth.finance-nl.com/realms/myapps/account/">account console</a>, and everything in your
+          <a href="https://auth.zettelkast.com/realms/myapps/account/">account console</a>, and everything in your
           ledger in the app;
         </li>
         <li>

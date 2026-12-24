@@ -1,4 +1,4 @@
-# Finance Tracker in production at https://app.finance-nl.com, on the Hetzner server that runs the auth server
+# Finance Tracker in production at https://finance.zettelkast.com, on the Hetzner server that runs the auth server
 # (deploy/RUNBOOK.md). On the server this directory is /opt/finance-tracker/deploy/app: run docker compose from here.
 #
 # - postgres: the app's own PostgreSQL 17 (container finance-tracker-postgres), on this stack's network only.
@@ -61,14 +61,14 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD}
       SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 5
       # Must equal the tokens' "iss" claim. The api reaches Keycloak like any other client, through the server's public
-      # address and Caddy. DOM-1b: absent from .env until the move to zettelkast.com's window, which adds
-      # KEYCLOAK_ISSUER_URL=https://auth.zettelkast.com/realms/myapps (deploy/RUNBOOK.md, "Move to zettelkast.com").
-      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_ISSUER_URL:-https://auth.finance-nl.com/realms/myapps}
+      # address and Caddy. Since DOM-2 the default is zettelkast.com's; a domain rollback sets
+      # KEYCLOAK_ISSUER_URL=https://auth.finance-nl.com/realms/myapps in .env (deploy/RUNBOOK.md, "Move to zettelkast.com").
+      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_ISSUER_URL:-https://auth.zettelkast.com/realms/myapps}
       KEYCLOAK_CLIENT_ID: finance-tracker
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:?set KEYCLOAK_CLIENT_SECRET in .env}
-      # The app's address in links the api hands out (invites). DOM-1b: absent from .env until the same window, which
-      # adds APP_PUBLIC_URL=https://finance.zettelkast.com.
-      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://app.finance-nl.com}
+      # The app's address in links the api hands out (invites). Since DOM-2 the default is zettelkast.com's; a domain
+      # rollback sets APP_PUBLIC_URL=https://app.finance-nl.com in .env.
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://finance.zettelkast.com}
       # The family switch (D-25): absent from .env, as today, means off. deploy/deploy.sh switch on|off (F7) is the
       # only way to change the line in .env; never edit it by hand.
       FAMILY_LEDGERS_ENABLED: ${FAMILY_LEDGERS_ENABLED:-false}

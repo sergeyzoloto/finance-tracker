@@ -1,10 +1,11 @@
 import { cookieDomain } from './theme'
 
 /**
- * The sign-in hint (D-981): the cookie `ft_session=1` tells the apex page (finance-nl.com) that this browser has signed
+ * The sign-in hint (D-981): the cookie `ft_session=1` tells the apex page (finance-nl.com until DOM-2; no apex page is
+ * served since the move to zettelkast.com, so nothing reads it today, and it stays for a domain rollback) that this browser has signed
  * in at the app, so that it sends the visitor there instead of showing the landing page. It holds nothing about the
  * user, decides nothing in the app, lasts as long as the browser session (no Max-Age), and is on the parent domain
- * like `ft_theme` (`finance-nl.com` in production, host-only for localhost).
+ * like `ft_theme` (`zettelkast.com` in production since DOM-2, host-only for localhost).
  */
 export const SESSION_COOKIE = 'ft_session'
 

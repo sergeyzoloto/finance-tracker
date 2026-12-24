@@ -69,7 +69,7 @@ const COOKIE_MAX_AGE = 31536000
 
 /**
  * The cookie's `Domain` (D-617): the parent of the app's host when the host has at least three labels
- * (`app.finance-nl.com` gives `finance-nl.com`, so that `auth.finance-nl.com` reads it), else none, a host-only cookie
+ * (`finance.zettelkast.com` gives `zettelkast.com`, so that `auth.zettelkast.com` reads it), else none, a host-only cookie
  * (`localhost`, which Keycloak on `localhost:8080` reads too, cookies taking no port). An IP address has no parent.
  */
 export function cookieDomain(hostname: string): string | null {

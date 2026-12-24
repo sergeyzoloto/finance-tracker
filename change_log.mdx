@@ -3,6 +3,67 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-24 · DOM-2: zettelkast.com in the monitor, e2e targets, pages, defaults and docs (D-1550 to D-1553)
+
+Not committed yet.
+
+**Changes**
+- Monitor: `.github/scripts/monitor.sh` defaults are https://finance.zettelkast.com, https://auth.zettelkast.com and the issuer `https://auth.zettelkast.com/realms/myapps`. Four new cases in `.github/scripts/tests/monitor-test.sh`.
+- e2e:
+  - `e2e/lib/targets.ts` PROD has the new origins. Its `hosts` list holds the two new hosts and the four old ones that redirect.
+  - `e2e/lib/guards.test.ts` has a test of PROD.
+  - `e2e/specs/15-apex.spec.ts` now checks that app.finance-nl.com, finance-nl.com, www.finance-nl.com and auth.finance-nl.com answer 307 or 308 to the right new host, keeping path and query. It does not follow redirects and is still switched on by `E2E_APEX_LIVE`.
+  - `e2e/README.md` updated.
+- Frontend:
+  - `AUTHOR_URL` is https://cv.zettelkast.com/.
+  - The text in `Settings.tsx` names auth.zettelkast.com.
+  - Comments changed in `apex.tsx`, `hint.ts` and `theme.ts`; the apex code itself is kept for a rollback.
+  - Tests updated.
+- `frontend/public/privacy.html`:
+  - The new hosts, and the old ones that only redirect.
+  - The account console link on auth.zettelkast.com.
+  - `ft_theme` and `ft_session` are set for zettelkast.com and so sent to all its sites. `ft_session` is still set and cleared, but nothing reads it.
+  - Last updated 24 December 2026.
+  - `docs/family-budget/privacy-draft.md` names the new login host.
+- Defaults:
+  - `application.yml` `public-url` and the two defaults in `deploy/app/docker-compose.yml` are the new addresses.
+  - Updated: `PublicAddressConfigurationTests`, `FamilyApiTest`, `FamilyInviteApiTests`, `AccountUrlTests`, and the comments in `UserDataService` and `UserDataController`.
+  - The runbook's "Move to zettelkast.com" now says that a domain rollback must set both `.env` variables to the OLD addresses.
+- Docs that describe the present: `README.md`, `CLAUDE.md`, `docs/auth.md`, `docs/claude/auth-and-themes.md`, `frontend-map.md`, `importer-and-testing.md`, and the live sections of `deploy/RUNBOOK.md`.
+- `deploy/RUNBOOK.md`:
+  - New "Deployed revisions" row and "Production now" block: df10d42 (HIST-5), deployed 2026-12-24 over 54b4a7c with no migration, run folder `2026-12-24T113631Z-df10d42`, e2e:prod PASSED (24 passed, 9 skipped).
+  - The stopped bbce019 run of 2026-12-23 is recorded.
+  - The window is not done yet.
+- D-1550 to D-1553 in `docs/family-budget/requirements.md`.
+
+**Verified**
+- `cd backend && ./mvnw -B clean test -Dtests.random.scale=0.1` (quick tier): exit 0. Tests run: 1190, Failures: 0, Errors: 0, Skipped: 0. BUILD SUCCESS, 9:40 min.
+- `cd frontend && npm test`: exit 0. Test Files 71 passed (71), Tests 968 passed (968). `npm run build`: exit 0.
+- `cd e2e && npm run e2e:local`: exit 0, Result PASSED, 2 + 53 passed, 13 skipped (the apex spec skips locally), 13.8 min.
+- Then, alone, `npm run test:guards`: exit 0. tests 40, pass 40, fail 0.
+- `bash .github/scripts/tests/monitor-test.sh`: exit 0, 14 passed, 0 failed.
+- `bash deploy/tests/run.sh`: exit 0, 174 passed, 0 failed.
+- `bash deploy/tests/runbook-test.sh`: exit 0, all passed.
+- Unchanged: the Caddy files, `deploy/legacy/`, `deploy.sh`, `deploy/checks/` and migrations.
+
+**Open**
+- No local run can prove the following about the new production target. All of it waits for the owner's `e2e:prod` with `E2E_APEX_LIVE=1` and a monitor run after the window:
+  - DNS and certificates for the new hosts;
+  - the issuer at auth.zettelkast.com, and the client's new redirect and post-logout URIs;
+  - the real 307/308 answers with path and query (auth.finance-nl.com above all);
+  - the cookies on Domain zettelkast.com reaching the Keycloak theme.
+- Remaining finance-nl.com places, with why each stays:
+  - the mail addresses (D-1548);
+  - the old hosts as redirect targets in tests and in "they redirect" sentences;
+  - rollback values in the compose comments and the apex code;
+  - the off-limits Caddy files, `check-site.sh` and the deploy test stubs;
+  - backup paths;
+  - runbook history and steps 1 to 11;
+  - past decisions and ADR 0003.
+- The UptimeRobot monitors are repointed by the owner.
+- Old `ft_theme` cookies on finance-nl.com expire on their own; the privacy page does not mention them (the owner decides).
+- The new "Production now" block does not record `finish` or `last-good` for df10d42.
+
 ## 2026-12-24 · DOM-1c: HIST-5 checks accept family snapshots and their notifications (D-1549)
 
 Not committed yet.

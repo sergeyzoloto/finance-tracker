@@ -7,18 +7,18 @@
 #   .github/scripts/monitor.sh --fail     the checks, then a failure on purpose (the email's test, deploy/RUNBOOK.md)
 #
 # The checks:
-#   1. the app's page https://app.finance-nl.com/ answers 200 with <div id="root">;
+#   1. the app's page https://finance.zettelkast.com/ answers 200 with <div id="root">;
 #   2. /api/me without a session answers 401: the api container itself answers, never Caddy's 502, 503 or 504;
-#   3. the realm's discovery document answers 200 with the issuer https://auth.finance-nl.com/realms/myapps;
+#   3. the realm's discovery document answers 200 with the issuer https://auth.zettelkast.com/realms/myapps;
 #   4. both hosts' certificates are valid, for the host, for at least 14 more days.
 #
 # For its tests only (.github/scripts/tests/monitor-test.sh): MONITOR_APP and MONITOR_AUTH (the two origins),
 # MONITOR_ISSUER, MONITOR_CA (a CA file trusted instead of the system's), MONITOR_MIN_DAYS and MONITOR_RETRY_WAIT.
 set -euo pipefail
 
-APP=${MONITOR_APP:-https://app.finance-nl.com}
-AUTH=${MONITOR_AUTH:-https://auth.finance-nl.com}
-ISSUER=${MONITOR_ISSUER:-https://auth.finance-nl.com/realms/myapps}
+APP=${MONITOR_APP:-https://finance.zettelkast.com}
+AUTH=${MONITOR_AUTH:-https://auth.zettelkast.com}
+ISSUER=${MONITOR_ISSUER:-https://auth.zettelkast.com/realms/myapps}
 MIN_DAYS=${MONITOR_MIN_DAYS:-14}
 RETRY_WAIT=${MONITOR_RETRY_WAIT:-10}
 CA=${MONITOR_CA:-}

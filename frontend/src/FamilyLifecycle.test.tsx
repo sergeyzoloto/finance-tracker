@@ -204,7 +204,7 @@ describe('a claim’s join date at 23:30 UTC (F6a, D-101)', () => {
     try {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-07-15T23:30:00Z'))
-      const created = { status: 201, body: { id: 1, kind: 'CLAIM', link: 'https://app.finance-nl.com/invite#x' } }
+      const created = { status: 201, body: { id: 1, kind: 'CLAIM', link: 'https://finance.zettelkast.com/invite#x' } }
       const calls = stubApi({ ...BALANCES, 'GET /api/family-ledgers/7/invites': { status: 200, body: [] },
         'POST /api/family-ledgers/7/invites': [created, created] })
       renderMembers(familyData({ ...home, startDate: '2026-07-01' }, [anna, ben, kid]),

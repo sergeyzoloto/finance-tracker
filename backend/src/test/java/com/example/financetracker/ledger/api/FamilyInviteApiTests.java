@@ -47,7 +47,7 @@ class FamilyInviteApiTests extends FamilyApiTest {
         JsonNode created = created(post(alice, uri + "/invites", """
                 {"kind": "NEW_MEMBER"}"""));
         String link = created.get("link").asText();
-        assertThat(link).matches("https://app\\.finance-nl\\.com/invite#[A-Za-z0-9_-]{43}");
+        assertThat(link).matches("https://finance\\.zettelkast\\.com/invite#[A-Za-z0-9_-]{43}");
         assertThat(created.get("kind").asText()).isEqualTo("NEW_MEMBER");
         assertThat(created.get("status").asText()).isEqualTo("PENDING");
         assertThat(created.get("createdBy").get("displayName").asText()).isEqualTo("Mum");

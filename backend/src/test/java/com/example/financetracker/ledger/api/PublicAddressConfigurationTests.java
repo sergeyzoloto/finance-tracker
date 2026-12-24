@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * DOM-1b: production's compose file passes the api the issuer and its public address from deploy/app/.env, whose
- * lines are absent until the move to zettelkast.com's window, so that the defaults keep today's addresses. It reads
+ * DOM-1b, DOM-2: production's compose file passes the api the issuer and its public address from deploy/app/.env;
+ * without those lines the defaults are zettelkast.com's (since DOM-2), and a domain rollback sets both lines to the old
+ * finance-nl.com addresses (deploy/RUNBOOK.md, "Move to zettelkast.com"). It reads
  * the repository next to backend/ (D-1524), as {@link InviteLimitConfigurationTests} does.
  */
 class PublicAddressConfigurationTests {
@@ -39,11 +40,11 @@ class PublicAddressConfigurationTests {
     }
 
     @Test
-    void productionGivesTheApiTheIssuerAndPublicAddressWithTodaysDefaults() throws IOException {
+    void productionGivesTheApiTheIssuerAndPublicAddressWithZettelkastDefaults() throws IOException {
         String api = apiService();
         assertThat(api).containsOnlyOnce(
-                "\n      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_ISSUER_URL:-https://auth.finance-nl.com/realms/myapps}\n");
-        assertThat(api).containsOnlyOnce("\n      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://app.finance-nl.com}\n");
+                "\n      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_ISSUER_URL:-https://auth.zettelkast.com/realms/myapps}\n");
+        assertThat(api).containsOnlyOnce("\n      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://finance.zettelkast.com}\n");
         // Each set once: no second line of either key further down overrides the defaults.
         assertThat(Pattern.compile("(?m)^\\s+KEYCLOAK_ISSUER_URL:").matcher(api).results().count()).isEqualTo(1);
         assertThat(Pattern.compile("(?m)^\\s+APP_PUBLIC_URL:").matcher(api).results().count()).isEqualTo(1);

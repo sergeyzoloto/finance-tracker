@@ -26,10 +26,12 @@ export const LOCAL: Target = {
 
 export const PROD: Target = {
   name: 'prod',
-  app: 'https://app.finance-nl.com',
-  keycloak: 'https://auth.finance-nl.com',
-  // The apex and www (WEB-1, D-980) are the apex spec's, which skips itself until the DNS is live.
-  hosts: ['app.finance-nl.com', 'auth.finance-nl.com', 'finance-nl.com', 'www.finance-nl.com'],
+  app: 'https://finance.zettelkast.com',
+  keycloak: 'https://auth.zettelkast.com',
+  // Since DOM-2 (D-1545): the new hosts, and the old finance-nl.com hosts, which only redirect to them (D-1546); the
+  // old ones are the apex spec's, which checks those redirects.
+  hosts: ['finance.zettelkast.com', 'auth.zettelkast.com',
+    'app.finance-nl.com', 'finance-nl.com', 'www.finance-nl.com', 'auth.finance-nl.com'],
   roles: PROD_ACCOUNTS,
   server: 'nginx',
 }

@@ -1,7 +1,8 @@
 # Production runbook
 
-Finance Tracker runs at <https://app.finance-nl.com> on the Hetzner server that runs the auth
-server (Keycloak at <https://auth.finance-nl.com>). This runbook sets it up once (steps 1–10),
+Finance Tracker runs at <https://finance.zettelkast.com> on the Hetzner server that runs the auth
+server (Keycloak at <https://auth.zettelkast.com>); until the move's window (D-1545, [Move to zettelkast.com](#move-to-zettelkastcom))
+at <https://app.finance-nl.com> with Keycloak at <https://auth.finance-nl.com>, which afterwards only redirect. This runbook sets it up once (steps 1–10),
 then covers updates ([Deploying with deploy.sh](#deploying-with-deploysh)), rollback, restores and regular checks. Do the steps in order. Every step says
 what you should see; if you see something else, stop and look it up under
 [Troubleshooting](#troubleshooting).
@@ -46,16 +47,23 @@ The auth server's rules for projects behind its Caddy apply throughout (its `PRO
 
 ## What runs where
 
+After the move to zettelkast.com's window (D-1545; until then the hosts are `auth.finance-nl.com` and
+`app.finance-nl.com`, and the site file is `finance.caddy` alone):
+
 ```text
 Internet ──:443──▶ caddy                                    stack /opt/auth (the auth server)
-                    ├─ auth.finance-nl.com ──▶ auth-keycloak ──▶ postgres (Keycloak's own)
-                    └─ app.finance-nl.com                   /opt/caddy-sites/finance.caddy
+                    ├─ auth.zettelkast.com ──▶ auth-keycloak ──▶ postgres (Keycloak's own)
+                    ├─ auth.finance-nl.com ──▶ 307 to auth.zettelkast.com, same path and query (D-1547)
+                    ├─ app.finance-nl.com, finance-nl.com, www.finance-nl.com
+                    │     ──▶ 307 to finance.zettelkast.com, same path and query (D-1546; 308 after the January import)
+                    │         /opt/caddy-sites/finance.caddy and finance-apex.caddy, from deploy/legacy/
+                    └─ finance.zettelkast.com               /opt/caddy-sites/finance-zettelkast.caddy
                          ├─ /api, /api/*, /oauth2/*, /login/oauth2/*, /logout
                          │     ──edge──▶ finance-tracker-api ──▶ finance-tracker-postgres
                          └─ every other path
                                ──edge──▶ finance-tracker-web (nginx, the built frontend)
 
-finance-tracker-api ──▶ https://auth.finance-nl.com (through the server's public address)
+finance-tracker-api ──▶ https://auth.zettelkast.com (through the server's public address)
                     ──▶ https://www.ecb.europa.eu (exchange rates)
 ```
 
@@ -66,7 +74,7 @@ finance-tracker-api ──▶ https://auth.finance-nl.com (through the server's 
 | Its stack, compose project `finance-tracker-prod` | `/opt/finance-tracker/deploy/app`: services `postgres`, `api` and `web`, containers `finance-tracker-postgres`, `finance-tracker-api` and `finance-tracker-web` |
 | Its secrets | `/opt/finance-tracker/deploy/app/.env` (root, mode 600), on the server only |
 | The database | Docker volume `finance-tracker-prod_postgres-data`: database `finance`, owned by the login `finance`, which is no superuser |
-| The site file | `/opt/caddy-sites/finance.caddy`, installed from `/root/finance.caddy`, a copy of `deploy/finance.caddy` |
+| The site file | `/opt/caddy-sites/finance.caddy`, installed from `/root/finance.caddy`, a copy of `deploy/finance.caddy`; after the window the app's is `/opt/caddy-sites/finance-zettelkast.caddy` (from `deploy/finance-zettelkast.caddy`), and `finance.caddy` and `finance-apex.caddy` are the redirects of `deploy/legacy/` ([Move to zettelkast.com](#move-to-zettelkastcom)) |
 | The network between Caddy and the app | `edge`: created by the auth stack, owned by no stack. On it: Caddy, `finance-tracker-api` and `finance-tracker-web` |
 | Backups | `/var/backups/pg/finance/` on the server (14 days), pulled daily to `~/backups/finance-nl-server/finance/` on the laptop (60 days); since OPS-3 also Hetzner's 7 daily backups of the whole server ([Hetzner's backups of the server](#hetzners-backups-of-the-server)) |
 | Backup settings | `/etc/pg-backup/finance.conf`, from `deploy/pg-backup/finance.conf`; timer `pg-backup@finance.timer` |
@@ -80,7 +88,7 @@ rules require.
 
 ## Routing
 
-[`deploy/finance.caddy`](finance.caddy), checked on the laptop with `deploy/check-site.sh`:
+[`deploy/finance.caddy`](finance.caddy) until the window, [`deploy/finance-zettelkast.caddy`](finance-zettelkast.caddy) after it (the same routes), checked on the laptop with `deploy/check-site.sh`:
 
 | Path | Goes to | What it is |
 | --- | --- | --- |
@@ -1071,7 +1079,7 @@ STOP.
 
 **12.3 The owner's dry run**, in the owner's own browser: a private window, signed in fresh as the owner (the header
 shows his name on his menu's button, never `e2e-a` or `e2e-b`, D-173). Open Settings, then Import, from his name's menu
-(<https://app.finance-nl.com/settings/import> since UX-7, D-438; `/import` leads there; on code before UX-7 the header's
+(<https://finance.zettelkast.com/settings/import> since UX-7, D-438; `/import` leads there; on code before UX-7 the header's
 Import, `/import`); choose his transactions
 file of the export of 12.0 **by its whole path**: in the file picker press Ctrl+L and paste the path from `/home/` to
 `export-<the date of 12.0>/Transactions.csv` (the picker opens the folder it opened last: on 2026-11-05 the owner's
@@ -1104,7 +1112,7 @@ ledger holds them, stored for the first time: N", with the figures' N; the check
 the header **"Commit: the import was saved"** and **Imported** with 12.3's totals, the check **Passed**. Then **Check
 (dry run)** once more, never **Commit** again (since D3e Commit stays off for files just committed): the header
 "Check (dry run): nothing was saved", 0 created, 0 updated, no rename and no category merged, the check **Passed**. Then
-<https://app.finance-nl.com/api/reports/integrity> in his window: `[]`. **STOP** on another total, a check that doesn't
+<https://finance.zettelkast.com/api/reports/integrity> in his window: `[]`. **STOP** on another total, a check that doesn't
 pass, the check again creating or updating anything, or an integrity line; the way back is B1 (12.13).
 
 **12.5 Backup B2, after the owner's import, before the partner's** (D-210): the block of 12.2.
@@ -1118,7 +1126,7 @@ You should see `PASS` with the figures' **B2** numbers. **Note the newest dump's
 owner tells the partner "go for your import"**.
 
 **12.6 The partner's dry run**, in his own private window, signed in fresh as the partner (the header shows his name):
-Settings, then Import, from his name's menu (<https://app.finance-nl.com/settings/import> since UX-7, D-438; on code
+Settings, then Import, from his name's menu (<https://finance.zettelkast.com/settings/import> since UX-7, D-438; on code
 before UX-7 `/import`), his transactions file (the page asks for no place and no partner's file: his own
 place), the family budget, the same **Import up to**, 13 November 2026 typed in the format his field shows (D-304), **Check (dry run)**. Compare with the figures' **phase 2** block:
 the lines "Your transactions file: 290 rows …" (D-221, D-257) and "… of 290 of yours" (D-206), the totals, the
@@ -1181,7 +1189,7 @@ You should see the branch you were on (note it: 12.12's last block goes back to 
 `last-good` named, in full. Nothing after a line: the tree is dirty, STOP. Another commit: STOP.
 
 **12.12 The end-to-end suite against production** (D-51), on the laptop, alone in its block, last. Read its banner (the
-target https://app.finance-nl.com, `e2e-a (e2e-a@finance-nl.com)`, `e2e-b (e2e-b@finance-nl.com)`, `E2E_FAMILY: on`, the
+target https://finance.zettelkast.com, `e2e-a (e2e-a@finance-nl.com)`, `e2e-b (e2e-b@finance-nl.com)`, `E2E_FAMILY: on`, the
 commit and "clean tree"), then type `E2E PROD` after the question and press Enter.
 
 ```bash
@@ -1331,6 +1339,7 @@ prints a row's text (no pipe character in it).
 
 | Date | Commit the images were built from | What |
 | --- | --- | --- |
+| 2026-12-24 | `df10d42196c6179cd0d950c71078d455cb7a11dd` (DOM-1c: HIST-5 checks accept family snapshots and their notifications), the stage HIST-5; api new, web unchanged by content | RUNBOOK-UX18, its follow-up, DOM-1b and DOM-1c (`8e17272`, `f129222`, `bbce019`, `df10d42`), one deploy over `54b4a7c` to `df10d42`, **no migration** (Flyway stays V27). Recorded by DOM-2 from the owner's figures. `deploy.sh run`, run folder `/var/lib/finance-deploy/runs/2026-12-24T113631Z-df10d42`. Images: api new, content `sha256:81012c1d3ba08739a1a29709f599742777fcca98e76ec0c082cf2cc901c6c1e9`; web unchanged by content, `sha256:669a99612122cf42e36e44758a71a4cebdcf61d6f148a00e28238c07d2c74ff3` (as in the row of 2026-12-09). `e2e:prod`: PASSED, 24 passed, 9 skipped, 2026-12-24T11:43:06Z. **An earlier `deploy.sh run` of `bbce019` on 2026-12-23** (run folder `/var/lib/finance-deploy/runs/2026-12-23T153631Z-bbce019`) stopped at step 4.4 on two outdated checks of HIST-5's set (D-1549), fixed by DOM-1c. Still on the old addresses: the move to zettelkast.com's window (D-1545) is not done yet, and its record comes later. |
 | 2026-12-09 | `54b4a7c88cfefa3be1173923abc0c890ccf06ea9` (UX-18c: automated layout checks for populated History page at 1280/768/375 px in all themes (D-1542)), the stage HIST-5; web new, api unchanged | UX-18a, UX-18b and UX-18c (`f7d124c`, `f0d2a33`, `54b4a7c`), one deploy over `11727e2` to `54b4a7c`, **no migrations** (Flyway stays V27), the switch on, acceptance on. Recorded by RUNBOOK-UX18 (D-1543). CI on `54b4a7c`: 5 of 5 success. **A first `deploy.sh run` with the stage SNAP-UI-2 was refused at step 1.6** (no `deploy/checks/SNAP-UI-2.sql`); nothing changed; rerun with the stage HIST-5 (D-1543). `deploy.sh run`, run folder `/var/lib/finance-deploy/runs/2026-12-09T165741Z-54b4a7c`: the numbers the same before and after; HIST-5's checks equal `HIST-5.expected` (141 lines). Dumps, both restore tests PASS: before `finance-2026-12-09T1657Z.dump`, SHA-256 `fb41368c2efb65713df20cfecd1992e3bd7244c74e0c9ed97b4bc3c248939e0d`; after `finance-2026-12-09T1658Z.dump`, SHA-256 `2e81f7b790c034da8d808d1f2698ee23258b7afd9b23665d1867b1fccec7f820`. Images: api unchanged `sha256:cb077071e7d23a6e8b762f59899980110b970abc2907c5022a1e128b457ec6a3` (rebuilt from cache, container not recreated); web new `sha256:730ec06f0d83723b921fc25f639237b9eb92a048faf54db006daee71cd820e62` (content `sha256:669a99612122cf42e36e44758a71a4cebdcf61d6f148a00e28238c07d2c74ff3`). Pages 5 of 5. `deploy.sh finish`: Done; browser checks 2026-12-09T17:00:29Z, smoke test 17:00:31Z, family numbers as before, family acceptance on; `last-good` names `54b4a7c`. Step 3, `e2e:prod` (`E2E_FAMILY=on`, `E2E_APEX_LIVE=1`, from `e2e/`, `54b4a7c`, clean tree) 17:01:41Z to 17:06:53Z: PASSED, apex 3/3; skipped by design on prod: new-family, new-account, acceptance, snapshots (3), record-history (3). The server rebooted 2026-12-10T04:00Z as scheduled (D-125); app and auth came back on their own; the owner's manual check on 2026-12-10 passed (Categories text buttons, `/history` form, dark and light themes). |
 | 2026-12-08 | `11727e26af996c0d48ffaefa547b503193e229a8` (feat(history-ui): record history, version restore and deleted records (SNAP-UI-2, D-1531–D-1536)), the stage SNAP-UI-2 | SNAP-UI-2, one deploy over `c9a2610` to `11727e2`, **no migrations** (Flyway stays V27), the switch on, acceptance on. Recorded by UX-18a's first commit (D-1540). `deploy.sh run`: the numbers the same before and after; HIST-5's checks as expected. Step 3, `e2e:prod`: Result: PASSED, apex 3/3 passed (the first time since 2026-11-18). `deploy.sh finish`: Done. Image digests, run folder, dumps and times of the steps: not recorded here. |
 | 2026-12-08 | `c9a2610e47fee8b5aaeb575d25607ee861e7f603` (test(history): random-run expectations after D-1499 = B; tasks run CI's Maven command (CI-FIX-1, D-1525–D-1526)); the images not changed | **Not a deploy: ACC-ON.** `deploy/deploy.sh acceptance on` at 2026-12-08T09:23:21Z, after HIST-5's deploy and its `finish` (D-1527). Its pre-check: `acceptance members=0 links=0 pending=0`. The api logged `Family acceptance: on`. `verify HIST-5` at 13:13Z: OK. The way back is `deploy/deploy.sh acceptance off`, which needs pending 0. |
@@ -1354,7 +1363,12 @@ Older rows, but those a section above or below refers to: [the archive](../docs/
 
 ### Production now
 
-**Updated by RUNBOOK-UX18 (2026-12-09):** the app runs `54b4a7c88cfefa3be1173923abc0c890ccf06ea9` (UX-18c, deployed 2026-12-09 over `11727e2`, `finish` Done), Flyway **V27**, the family switch on, family acceptance **ON** since 2026-12-08T09:23:21Z (the way back: `deploy/deploy.sh acceptance off`, which needs pending 0). `last-good` names `54b4a7c` by `finish` since 2026-12-09; HIST-5's checks as expected at that deploy (the row of 2026-12-09).
+**Updated by DOM-2 (2026-12-24):** the app runs `df10d42196c6179cd0d950c71078d455cb7a11dd` (DOM-1c, the stage HIST-5, deployed 2026-12-24 over `54b4a7c`, no migration; run folder `2026-12-24T113631Z-df10d42`; `e2e:prod` PASSED 2026-12-24T11:43:06Z), Flyway **V27**. Its compose file still gives the api the old addresses (`https://auth.finance-nl.com/realms/myapps`, `https://app.finance-nl.com`) unless `deploy/app/.env` names others. **The move to zettelkast.com's window is not done yet**; its record, and the state after it, come later ([Move to zettelkast.com](#move-to-zettelkastcom)). The family switch and acceptance are as RUNBOOK-UX18's block below says (this deploy did not touch them).
+
+- **Rollback.** `rollback.sh`'s target now is `54b4a7c88cfefa3be1173923abc0c890ccf06ea9`, before DOM-1b: only before the window. After the window never roll back below `bbce019` (DOM-1b) unless the domain is rolled back first, as [Move to zettelkast.com](#move-to-zettelkastcom) warns.
+- **The repository from DOM-2 on** names zettelkast.com as every default (the compose file's two, the api's `public-url`, the monitor, the e2e target). Deploying DOM-2 or later before the window would move the api's issuer: only after the window, or with both `.env` lines set to the old addresses.
+
+**Updated by RUNBOOK-UX18 (2026-12-09), superseded where it states current state by DOM-2's block above:** the app ran `54b4a7c88cfefa3be1173923abc0c890ccf06ea9` (UX-18c, deployed 2026-12-09 over `11727e2`, `finish` Done), Flyway **V27**, the family switch on, family acceptance **ON** since 2026-12-08T09:23:21Z (the way back: `deploy/deploy.sh acceptance off`, which needs pending 0). `last-good` names `54b4a7c` by `finish` since 2026-12-09; HIST-5's checks as expected at that deploy (the row of 2026-12-09).
 
 - **Rollback.** `rollback.sh`'s target now is `11727e26af996c0d48ffaefa547b503193e229a8`; after the next deploy it is `54b4a7c`. Turn acceptance off before any rollback to an image older than V21, as [Family acceptance (HIST-3)](#family-acceptance-hist-3) says. Going below V25 is refused while a
   `FAMILY_RESTORED` notification exists (HIST-5's restores can create them now), and the way below V22 is the
@@ -1661,7 +1675,7 @@ It prints each step under a `==` heading:
 | 3.2 | The running images, if they are the last good deploy's content (since OPS-2: by content, from whichever image still holds it, since the containerd store deletes a manifest list no tag names), tagged with its commit and as `:previous`; tags older than the last three revisions removed | `kept as :<commit> and :previous` |
 | 3.3, 3.4 | `docker compose build api`, `build web`, `up -d --no-deps api web` | `Image … Built`, the containers started (a container whose image is the same stays as it is) |
 | 3.5 | Health, 60 × 5 s, as before | `api: healthy, web: healthy`, then `docker compose ps` and the prune |
-| 3.6 | (F7b) The pages through the public address, as users reach them, Caddy included: `/` with `<div id="root">`, `/privacy` and `/privacy.html` with `<h1>Privacy policy</h1>`, both favicons, each 200 (the list is `PAGES` in `deploy/common.sh`, the host the site block's of `deploy/finance.caddy`) | one line per page, then `Pages: 5 of 5 as expected through https://app.finance-nl.com` |
+| 3.6 | (F7b) The pages through the public address, as users reach them, Caddy included: `/` with `<div id="root">`, `/privacy` and `/privacy.html` with `<h1>Privacy policy</h1>`, both favicons, each 200 (the list is `PAGES` in `deploy/common.sh`, the host the site block's of `deploy/finance-zettelkast.caddy` since DOM-1b) | one line per page, then `Pages: 5 of 5 as expected through https://finance.zettelkast.com` |
 | 3.7 | (OPS-5, D-940) The build cache's bound, once 3.6's pages passed, best effort: `timeout 300 docker builder prune -f --filter until=72h --reserved-space 3GB`, with `df -h /` before and after; a failure or a timeout only warns, and a failed deploy never reaches it. It takes effect from the deploy after the one that brings it (a run executes the script the clone had before its merge); `deploy/deploy.sh prune-cache` does the same by hand | `Disk before: …`, `Build cache: pruned (used more than 72h ago, 3GB kept): Total: <size>`, `Disk after: …`; the summary's `Build cache:` line |
 | 4.1 | Flyway's latest row against the commit's highest migration, and its log line | `Latest row: 9 family invites true; the highest migration …: V9`, the line `Schema "app" is up to date…` (or `Migrating schema`, `Successfully applied`), and `Started: …` |
 | 4.2 | The D-25 line against `FAMILY_LEDGERS_ENABLED` as production sets it (absent means off) | `Logged: "Family ledgers (D-25): off; the family endpoints answer 404" at …` |
@@ -1684,9 +1698,11 @@ The two tests print nothing when they pass. If the tree isn't clean or HEAD isn'
 the chain ends there: `nvm` and the suite never start. Then stop and ask (also when `main` has moved past it); don't check out the commit detached (if that is ever
 needed, `git checkout main` afterwards, so the next task doesn't start on a detached HEAD).
 
-`E2E_APEX_LIVE=1` (D-1528): without it the apex spec (15, 3 tests) skips. The DNS of finance-nl.com and www is live
-since WEB-1 (2026-11-18); HIST-1's run of 2026-11-18 had it and apex passed 3, but the command written since lacked
-it, so HIST-2's, HIST-3's, HIST-4's and HIST-5's runs skipped apex.
+`E2E_APEX_LIVE=1` (D-1528): without it the apex spec (15) skips. Since DOM-2 it has 4 tests, one per old host
+(app.finance-nl.com, finance-nl.com, www.finance-nl.com, auth.finance-nl.com), each checking a 307 or 308 to the same
+path and query at the new host; set it once the old hosts redirect (after the window). Before DOM-2 it checked
+WEB-1's landing page on finance-nl.com (3 tests); HIST-1's run of 2026-11-18 had it and apex passed 3, but the command
+written since lacked it, so HIST-2's, HIST-3's, HIST-4's and HIST-5's runs skipped apex.
 
 Paste the summary it ends with, from `===== E2E summary =====` to the password search's line, into the chat. Then go
 to step 4. Checks by hand the stage's checklist names as not automated come in step 5, after `finish`; only
@@ -1836,7 +1852,7 @@ information, never a problem and never a stop, since the users' own use changes 
 **What the server needs:** `git`, `docker` with its Compose plugin, `flock`, `curl`, `python3`, `systemctl`,
 `pg-restore-test` (the auth server's `deploy/backup/install.sh server`), `install`, `diff` and `paste`, which step 1.1
 checks and names when one is missing; a terminal; HTTPS to `api.github.com` (unauthenticated: 60 requests an hour
-from the server's address, one a minute while CI runs) and, since F7b, to the site itself (`https://app.finance-nl.com`,
+from the server's address, one a minute while CI runs) and, since F7b, to the site itself (`https://finance.zettelkast.com` since DOM-1b,
 through the server's public address, as the api reaches Keycloak); `/var/lib` for the state folder and `/run/lock`; and from F6b
 the database role `finance_checks` ([A read-only role for the deploy checks](#a-read-only-role-for-the-deploy-checks)).
 Every check, the numbers and Flyway's row are read as that role, through `docker compose exec -T postgres psql -U
@@ -2582,7 +2598,7 @@ systemctl start pg-backup@finance.timer
   restore test here that doesn't come right after its own dump: for an older dump, or after
   activity since the dump, the numbers differ, and what counts is `Restored in …s`.
 - You should see `restored` and `api: healthy`. Sign in and check **Accounts**, and that
-  <https://app.finance-nl.com/api/reports/integrity> shows `[]`.
+  <https://finance.zettelkast.com/api/reports/integrity> shows `[]`.
 - Steps 4 and 5 were tried on 2026-09-27 in a throwaway container of the production image, with
   the same logins as production: the restore ran as `finance`, which is no superuser, and the
   ledger's triggers worked afterwards.
@@ -2661,7 +2677,16 @@ KEYCLOAK_ISSUER_URL=https://auth.zettelkast.com/realms/myapps
 APP_PUBLIC_URL=https://finance.zettelkast.com
 ```
 
-Without them `deploy/app/docker-compose.yml` gives the api the old addresses.
+Without them DOM-1b's to DOM-1c's `deploy/app/docker-compose.yml` gives the api the old addresses.
+
+**From DOM-2 on** (D-1550) the defaults are the new addresses: `deploy/app/docker-compose.yml` gives the api `KEYCLOAK_ISSUER_URL=https://auth.zettelkast.com/realms/myapps` and `APP_PUBLIC_URL=https://finance.zettelkast.com` when `.env` names neither, and so does `application.yml` for the public address. The two `.env` lines of the window may stay (they say the same) or go. **A domain rollback** with DOM-2 or later running must set both variables in `deploy/app/.env` to the OLD addresses, then recreate only the api; removing the lines is no longer enough, since the defaults would keep the new ones:
+
+```
+KEYCLOAK_ISSUER_URL=https://auth.finance-nl.com/realms/myapps
+APP_PUBLIC_URL=https://app.finance-nl.com
+```
+
+DOM-2 is deployed only after the window (or with those two old lines in `.env`); deployed before it, the api would expect tokens of an issuer Keycloak doesn't answer under yet. The monitor (`.github/scripts/monitor.sh`) and the e2e target (`e2e/lib/targets.ts`) check the new hosts from DOM-2 on; the apex spec checks that the old hosts redirect (307 or 308).
 
 **Warning:** after the window, never roll the app back to a commit before DOM-1b: the old issuer is fixed in that commit's compose file, so the api would reject every token of the moved Keycloak. Roll the domain back first (Keycloak's host, the two `.env` lines, the live site files), then the app.
 
@@ -2816,7 +2841,7 @@ periods as upper bounds, the copies in backups included.
 
 | What | Where | Kept |
 | --- | --- | --- |
-| Every container's output: Caddy's access log (auth.finance-nl.com's requests with the client's address), nginx's (the app's pages, with `X-Forwarded-For`), the api's, Keycloak's (its error events with addresses), both PostgreSQLs' | the journal, `/var/log/journal`; driver `journald`, tag the container's name | 14 days (`MaxRetentionSec=14day`, files of one day, `MaxFileSec=1day`): nothing older than 15 days |
+| Every container's output: Caddy's access log (the Keycloak host's requests, auth.zettelkast.com after the window, with the client's address), nginx's (the app's pages, with `X-Forwarded-For`), the api's, Keycloak's (its error events with addresses), both PostgreSQLs' | the journal, `/var/log/journal`; driver `journald`, tag the container's name | 14 days (`MaxRetentionSec=14day`, files of one day, `MaxFileSec=1day`): nothing older than 15 days |
 | sshd (the address of every SSH attempt), fail2ban's sshd jail (it reads the journal), the kernel (ufw's blocked packets), every unit | the journal | the same |
 | rsyslog's copy of the journal (`ForwardToSyslog=yes`, the rsyslog package's setting): `/var/log/syslog`, `auth.log`, `kern.log`, `mail.log`, `user.log`, `cron.log` | `/var/log` | rotated daily, 13 old files, `maxage 14` (D-284): at most 14 days and the hour of logrotate's random delay |
 | fail2ban's own log (bans, with addresses) | `/var/log/fail2ban.log` | the same |
@@ -2952,10 +2977,10 @@ cd /opt/finance-tracker && { df -h / /var/lib/docker; du -xsh /var/lib/docker /v
 ## Monitoring
 
 Since OPS-3 (D-276) `.github/workflows/monitor.yml` checks production from outside every 15 minutes (cron
-`7,22,37,52 * * * *`), with `.github/scripts/monitor.sh`: `https://app.finance-nl.com/` answers 200 with
+`7,22,37,52 * * * *`), with `.github/scripts/monitor.sh` (its defaults the new hosts since DOM-2): `https://finance.zettelkast.com/` answers 200 with
 `<div id="root">`; `/api/me` without a session answers 401, which only the api container gives (Caddy's 502, 503 or 504
 mean the api is down); the realm's discovery document answers 200 with the issuer
-`https://auth.finance-nl.com/realms/myapps`; both hosts' certificates verify and have at least 14 days left. Each check
+`https://auth.zettelkast.com/realms/myapps`; both hosts' certificates verify and have at least 14 days left. Each check
 has a timeout (10 s to connect, 20 s in all) and one retry after 10 s. It holds no secret, reaches the server only as a
 browser does, and writes nothing.
 
@@ -2999,8 +3024,8 @@ scripts):
 
 | Monitor | Type | URL | Interval | Alert |
 | --- | --- | --- | --- | --- |
-| The site | HTTP(S) | <https://app.finance-nl.com/> | 5 minutes | email to the owner |
-| The login service | HTTP(S) | <https://auth.finance-nl.com/realms/myapps/.well-known/openid-configuration> | 5 minutes | email to the owner |
+| The site | HTTP(S) | <https://finance.zettelkast.com/> (<https://app.finance-nl.com/> until the owner changes it after the window) | 5 minutes | email to the owner |
+| The login service | HTTP(S) | <https://auth.zettelkast.com/realms/myapps/.well-known/openid-configuration> (the `auth.finance-nl.com` address until the owner changes it after the window) | 5 minutes | email to the owner |
 
 - **What it sees.** Both answer 200 while the web container (through Caddy) and Keycloak are up; anything else, or no
   answer, is "down" and emailed. UptimeRobot counts a 401 as down, so `/api/me` (whose 401 proves the api is up) stays
@@ -3012,7 +3037,7 @@ scripts):
 - **Set up once**, by the owner at <https://uptimerobot.com> (his own account; not a step for an agent): New monitor →
   HTTP(S), the URL, a friendly name, interval 5 minutes, the owner's email as alert contact; the same for the second.
   Then a test: pause and resume one, or point a third, temporary one at a URL that fails (such as
-  `https://app.finance-nl.com/api/me`, a 401) and wait for its email, then delete it.
+  `https://finance.zettelkast.com/api/me`, a 401) and wait for its email, then delete it.
 - **Configured on 2026-11-17** (about 11:50Z to 11:56Z, by the PM in the owner's browser, the owner signed in): free plan, the owner's own account, email alerts to the owner with no delay and no repeat, the default location (Europe), a 5-minute interval, the two monitors of the table above; the first checks were Up (the site's in 43 ms). A duplicate of the site's monitor ("app.finance-nl.com", the same URL) was made while the account was being created; the owner decides which one to delete. **The api isn't covered**: UptimeRobot counts `/api/me`'s 401 as down, so an api-only outage is still caught only by the GitHub monitor, hours late. No test of an alert email was made.
 - **Planned downtime.** A deploy's restart of `api` and `web` lasts seconds, below one 5-minute check; the host's
   reboots at 04:00 UTC (D-125) may give one "down" and one "up" email. Pause both monitors in UptimeRobot only for longer
@@ -3079,7 +3104,7 @@ major version needs a dump and a restore, which this runbook doesn't cover.
 
 | What you see | Cause and fix |
 | --- | --- |
-| The browser warns about the certificate of app.finance-nl.com | Caddy has no certificate yet. On the server, `cd /opt/auth && docker compose logs caddy \| grep app.finance-nl.com` says why; nearly always DNS (step 2). Caddy keeps retrying by itself. |
+| The browser warns about the certificate of finance.zettelkast.com | Caddy has no certificate yet. On the server, `cd /opt/auth && docker compose logs caddy \| grep finance.zettelkast.com` says why; nearly always DNS (step 2). Caddy keeps retrying by itself. |
 | `502 Bad Gateway` | The api (for `/api` and the login) or the web container (for pages) is down, or not on `edge`. On the server: `cd /opt/finance-tracker/deploy/app && docker compose ps -a && docker compose logs --tail 50 api`, and the network checks of step 6. |
 | Keycloak says `Invalid parameter: redirect_uri` | Step 3.1: the client's redirect URI. |
 | The app says "Your account has no access to Finance Tracker" | The user lacks `finance-tracker` → `user`: step 3.2, the default role. Sign out and in again after fixing it in the auth server. |
@@ -3107,7 +3132,7 @@ major version needs a dump and a restore, which this runbook doesn't cover.
   only as a failed unit and in the journal, and nothing watches the disk or the memory.
 - **One server and one api instance.** Sessions live in the api's memory, so a restart signs
   everyone out.
-- **No access log for app.finance-nl.com in Caddy**: the auth server's log block applies to its own
+- **No access log for finance.zettelkast.com in Caddy**: the auth server's log block applies to its own
   site only. `docker compose logs web` shows the page requests nginx served, with Caddy's address
   and the client's in `X-Forwarded-For`, for 14 days ([Logs](#logs)).
 - **Open registration.** Anyone can sign up, and a new user's first request gives them a starter

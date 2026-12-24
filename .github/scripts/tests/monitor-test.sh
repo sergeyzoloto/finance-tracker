@@ -136,6 +136,25 @@ SERVER_PID=
 expect "no server at all" 1 '^FAIL  the app.s page: .*: no answer' '^FAIL  the realm.s issuer: .*: no answer' \
   '^FAIL  auth.s certificate: localhost: the TLS handshake' '^5 check\(s\) failed\.$' --
 
+# The defaults name production's hosts since DOM-2 (zettelkast.com; the old finance-nl.com hosts only redirect).
+for line in 'APP=${MONITOR_APP:-https://finance.zettelkast.com}' 'AUTH=${MONITOR_AUTH:-https://auth.zettelkast.com}' \
+    'ISSUER=${MONITOR_ISSUER:-https://auth.zettelkast.com/realms/myapps}'; do
+  if grep -qxF -- "$line" "$MONITOR"; then
+    echo "ok   default: $line"
+    passed=$((passed + 1))
+  else
+    echo "FAIL default: no line $line"
+    failures=$((failures + 1))
+  fi
+done
+if grep -n 'finance-nl' "$MONITOR"; then
+  echo "FAIL the monitor still names finance-nl"
+  failures=$((failures + 1))
+else
+  echo "ok   the monitor names no finance-nl host"
+  passed=$((passed + 1))
+fi
+
 echo
 echo "$passed passed, $failures failed"
 [ "$failures" -eq 0 ]

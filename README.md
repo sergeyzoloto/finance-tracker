@@ -5,7 +5,7 @@
 <p align="center"><em>Double-entry personal finance in several currencies, with family budgets members share.</em></p>
 
 <p align="center">
-  <a href="https://app.finance-nl.com"><img alt="Live: app.finance-nl.com" src="https://img.shields.io/badge/live-app.finance--nl.com-5B48D6?style=flat-square&labelColor=18212F"></a>
+  <a href="https://finance.zettelkast.com"><img alt="Live: finance.zettelkast.com" src="https://img.shields.io/badge/live-finance.zettelkast.com-5B48D6?style=flat-square&labelColor=18212F"></a>
   <a href="https://github.com/sergeyzoloto/finance-tracker/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/sergeyzoloto/finance-tracker/ci.yml?branch=main&style=flat-square&label=CI&labelColor=18212F"></a>
   <a href="https://openjdk.org"><img alt="Java" src="https://img.shields.io/badge/Java-26344A?style=flat-square&logo=openjdk&logoColor=white"></a>
   <a href="https://spring.io/projects/spring-boot"><img alt="Spring Boot" src="https://img.shields.io/badge/Spring%20Boot-26344A?style=flat-square&logo=springboot&logoColor=white"></a>
@@ -22,7 +22,7 @@ currency exchange, in several currencies, with a family budget that members shar
 frontend, PostgreSQL. Sign-in goes through a shared Keycloak server.
 
 > [!NOTE]
-> **Live at <https://app.finance-nl.com>** since 2026-09-28, on a Hetzner host it shares with the auth server.
+> **Live at <https://finance.zettelkast.com>** (at app.finance-nl.com from 2026-09-28 until the move in December 2026, which now redirects), on a Hetzner host it shares with the auth server.
 > Anyone can create an account and load the demo data (see [Try the demo](#try-the-demo)). It is a one-person
 > project in active development; [Status](#status) says where it stands.
 
@@ -69,7 +69,7 @@ frontend, PostgreSQL. Sign-in goes through a shared Keycloak server.
 
 ## Try the demo
 
-1. Open <https://app.finance-nl.com>, or a local stack (see [Getting started](#getting-started)), and choose
+1. Open <https://finance.zettelkast.com>, or a local stack (see [Getting started](#getting-started)), and choose
    **Sign in or create an account**. Keycloak's sign-in page has a **Register** link; production also offers Google
    and GitHub.
 2. A new ledger starts empty. On the dashboard, press **Load demo data**: 36 months of entries in euros and US
@@ -366,8 +366,9 @@ categories. Errors are RFC 7807 problem details:
 
 ## Production
 
-<https://app.finance-nl.com> runs on the Hetzner host of the auth server, signing in through
-`https://auth.finance-nl.com/realms/myapps`. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) is the procedure; its
+<https://finance.zettelkast.com> runs on the Hetzner host of the auth server, signing in through
+`https://auth.zettelkast.com/realms/myapps`; the old hosts (app.finance-nl.com, finance-nl.com, www and
+auth.finance-nl.com) only redirect there. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) is the procedure; its
 "Production now" section says which commit runs.
 
 - **The stack,** [deploy/app/docker-compose.yml](deploy/app/docker-compose.yml): `finance-tracker-postgres`
@@ -376,8 +377,10 @@ categories. Errors are RFC 7807 problem details:
   backend is down), each with a memory limit and a read-only root for api and web. Secrets stay in `deploy/app/.env`
   on the server.
 - **Routing:** the auth server's Caddy serves both sites over the shared Docker network `edge`.
-  [deploy/finance.caddy](deploy/finance.caddy) sends `/api`, `/oauth2`, `/login/oauth2` and `/logout` to the api and
-  everything else to web, with HSTS and a content security policy.
+  [deploy/finance-zettelkast.caddy](deploy/finance-zettelkast.caddy) sends `/api`, `/oauth2`, `/login/oauth2` and
+  `/logout` to the api and everything else to web, with HSTS and a content security policy;
+  [deploy/legacy/](deploy/legacy/) holds the old hosts' redirects, and `deploy/finance.caddy` and
+  `deploy/finance-apex.caddy` the way back.
 - **Deploys:** `deploy/deploy.sh run <commit> <stage>` checks CI, takes a backup and tests its restore, merges,
   builds, starts, checks health, pages and the database, and backs up again; `deploy/rollback.sh` goes one step back.
   Both are tested in `deploy/tests/` ([RUNBOOK: Deploying with deploy.sh](deploy/RUNBOOK.md#deploying-with-deploysh),

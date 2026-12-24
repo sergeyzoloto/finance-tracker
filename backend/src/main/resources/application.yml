@@ -1,13 +1,13 @@
 # The datasource comes from SPRING_* environment variables, login from KEYCLOAK_* (see docker-compose.yml, docs/auth.md).
 app:
   keycloak:
-    # Realm URL exactly as in the tokens' "iss" claim. Production: https://auth.finance-nl.com/realms/myapps
+    # Realm URL exactly as in the tokens' "iss" claim. Production: https://auth.zettelkast.com/realms/myapps (deploy/app/docker-compose.yml)
     issuer-url: ${KEYCLOAK_ISSUER_URL:http://localhost:8080/realms/myapps}
     client-id: ${KEYCLOAK_CLIENT_ID:finance-tracker}
     client-secret: ${KEYCLOAK_CLIENT_SECRET}
   # Where the app is reached in a browser, for links the api hands out, such as an invite's (F5). Local runs set
-  # APP_PUBLIC_URL to their own address.
-  public-url: ${APP_PUBLIC_URL:https://app.finance-nl.com}
+  # APP_PUBLIC_URL to their own address. Production: https://finance.zettelkast.com since DOM-2.
+  public-url: ${APP_PUBLIC_URL:https://finance.zettelkast.com}
   family:
     # The family budget's feature switch (D-25, ledger.family.FamilySwitch): off by default; on in production since 2026-10-03 (deploy.sh switch on).
     # Off, the family endpoints answer 404 like unknown paths. Local runs (docker-compose.yml) and the tests turn it on.

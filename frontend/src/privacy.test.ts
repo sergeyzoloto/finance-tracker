@@ -58,7 +58,7 @@ describe('the privacy policy', () => {
   })
 
   it('has the new date, names the time zone among what is stored, and no longer says nobody else sees anything of yours', () => {
-    expect(page.querySelector('.updated')!.textContent).toBe('Last updated: 23 November 2026')
+    expect(page.querySelector('.updated')!.textContent).toBe('Last updated: 24 December 2026')
     const data = words(page.getElementById('data')!.parentElement!.textContent!)
     // D-101 (F8c): the time zone is stored with the settings, from the browser, changeable, and decides today's date.
     expect(data).toContain('Your settings include your time zone, such as Europe/Amsterdam, which the app takes from your browser the first time you use it and which you can change in Settings')
@@ -72,14 +72,26 @@ describe('the privacy policy', () => {
     const cookies = words(page.getElementById('cookies')!.nextElementSibling!.nextElementSibling!.textContent!)
     expect(cookies).toContain('the sign-in hint cookie (ft_session), which holds only the value 1 and nothing about you')
     expect(cookies).toContain('The app sets it when you are signed in')
-    expect(cookies).toContain('It is removed when you sign out or your session is no longer valid, ends when you close your browser, and is sent only to finance-nl.com')
+    expect(cookies).toContain('It is removed when you sign out or your session is no longer valid and ends when you close your browser')
+    expect(cookies).toContain('since the move to zettelkast.com there is no such page, so nothing uses it now')
   })
 
   it('lists the theme cookie among the cookies: what it holds and why (UX-15, D-617)', () => {
     const cookies = words(page.getElementById('cookies')!.nextElementSibling!.nextElementSibling!.textContent!)
-    expect(cookies).toContain('the theme cookie (ft_theme), which holds only the theme you chose in Settings (Blue, Light or Dark), so that the login pages at auth.finance-nl.com show the same theme')
-    expect(cookies).toContain('It is set only once you choose a theme, lasts a year from your last visit')
+    expect(cookies).toContain('the theme cookie (ft_theme), which holds only the theme you chose in Settings (Blue, Light or Dark), so that the login pages at auth.zettelkast.com show the same theme')
+    expect(cookies).toContain('It is set only once you choose a theme and lasts a year from your last visit')
     expect(cookies).toContain('nothing on the servers reads it')
+  })
+
+  it('names the zettelkast.com hosts, the account console there, and where both cookies go (DOM-2)', () => {
+    const text = words(page.body.textContent!)
+    expect(text).toContain('Finance Tracker, at finance.zettelkast.com, is a')
+    expect(text).toContain('the login service auth.zettelkast.com that the app uses')
+    expect(text).not.toContain('app.finance-nl.com is')
+    expect(page.querySelector('a[href="https://auth.zettelkast.com/realms/myapps/account/"]')!.textContent).toBe('account console')
+    expect(page.querySelector('a[href*="auth.finance-nl.com"]')).toBeNull()
+    const cookies = words(page.getElementById('cookies')!.nextElementSibling!.nextElementSibling!.textContent!)
+    expect(cookies.split("It is set for zettelkast.com, so your browser sends it to all of zettelkast.com's sites, such as the author's CV at cv.zettelkast.com").length).toBe(3)
   })
 
   it('names everything the app keeps in the browser, as the draft holds it (UX-19, D-824, D-828)', () => {

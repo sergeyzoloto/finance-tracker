@@ -1,8 +1,10 @@
 -- The stage checks of HIST-5 (family-budget snapshots part a: V27, ADR 0006 section 16), read only; the output must
--- equal HIST-5.expected. These are HIST-4's lines (unchanged by V27, which replaces one CHECK; V25 and V26 changed no
--- line of them), then V27's: notification_kind_check by name and the kinds its definition names (by position, D-917,
--- D-912: no constraint's own text), and invariants of family snapshots (D-1462; part b: D-1484; part c: D-1490) that
--- hold whatever the application writes. No table is added, so numbers.sql is unchanged. No backslash in this file.
+-- equal HIST-5.expected. These are HIST-4's lines (four changed by DOM-1c, below; V27 replaces one CHECK, V25 and V26
+-- changed no line of them), then V27's: notification_kind_check by name and the kinds its definition names (by
+-- position, D-917, D-912: no constraint's own text), and invariants of family snapshots (D-1462; part b: D-1484; part
+-- c: D-1490) that hold whatever the application writes. DOM-1c changed four of HIST-4's lines for data normal use
+-- creates: the notification kinds (seven), the snapshot ledgers (personal or family) and the two acceptance counters
+-- (none ahead, with acceptance on or off). No table is added, so numbers.sql is unchanged. No backslash in this file.
 SELECT 'flyway latest ' || version || ' ' || description || ' ' || success
 FROM app.flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;
 
@@ -184,11 +186,14 @@ ORDER BY indexname;
 SELECT 'notification_unread_idx is partial ' || (i.indpred IS NOT NULL)
 FROM pg_index i WHERE i.indexrelid = 'app.notification_unread_idx'::regclass;
 
--- HIST-2, D-1077: only the five kinds, and nothing a recipient should not hold (D-1105, D-1108, D-1111): a range that
--- ends before it starts, a recipient of another ledger, the author as the recipient, a ledger that is not a family one.
-SELECT 'notifications of a kind other than the five ' || count(*)
+-- HIST-2, D-1077: only the seven kinds of notification_kind_check (V20's five, FAMILY_RESTORED since V25,
+-- FAMILY_SNAPSHOT_CREATED since V27; DOM-1c), and nothing a recipient should not hold (D-1105, D-1108, D-1111): a
+-- range that ends before it starts, a recipient of another ledger, the author as the recipient, a ledger that is not
+-- a family one.
+SELECT 'notifications of a kind other than the seven ' || count(*)
 FROM app.notification
-WHERE kind NOT IN ('FAMILY_CHANGES', 'FAMILY_IMPORTED', 'MEMBER_JOINED', 'MEMBER_LEFT', 'SEAT_CLAIMED');
+WHERE kind NOT IN ('FAMILY_CHANGES', 'FAMILY_IMPORTED', 'FAMILY_RESTORED', 'FAMILY_SNAPSHOT_CREATED', 'MEMBER_JOINED',
+                   'MEMBER_LEFT', 'SEAT_CLAIMED');
 
 SELECT 'notifications whose range ends before it starts ' || count(*)
 FROM app.notification WHERE to_revision < from_revision;
@@ -257,16 +262,20 @@ SELECT 'rows that are no active family member with an account but have an accept
 FROM app.ledger_member
 WHERE (ledger_type <> 'SHARED' OR status <> 'ACTIVE' OR user_sub IS NULL) AND accepted_revision IS NOT NULL;
 
--- HIST-3, D-1157, D-1166: with acceptance off every such member is at the ledger's head (ledger.revision), and every
--- attached link is posted at its record's last change set (a detached link is never stamped again, D-1181).
-SELECT 'family members behind their ledger''s revision with acceptance off ' || count(*)
+-- HIST-3, D-1157, D-1159, D-1166: a member's counter never passes the ledger's head (ledger.revision), and an attached
+-- link is never posted past its record's last change set (a detached link is never stamped again, D-1181). DOM-1c:
+-- with acceptance on (production since 2026-12-08) a member lags and a link waits until the member accepts, so these
+-- count rows ahead, not rows behind. That every counter is at its head is checked only by the pre-check
+-- of deploy.sh acceptance on (acceptance.sql, its members and links counts); acceptance off asks only that no
+-- record is pending.
+SELECT 'family members ahead of their ledger''s revision ' || count(*)
 FROM app.ledger_member m JOIN app.ledger l ON l.id = m.ledger_id
 WHERE m.ledger_type = 'SHARED' AND m.status = 'ACTIVE' AND m.user_sub IS NOT NULL
-  AND m.accepted_revision IS DISTINCT FROM l.revision;
+  AND m.accepted_revision > l.revision;
 
-SELECT 'attached family links not posted at their record''s last revision ' || count(*)
+SELECT 'attached family links posted past their record''s last revision ' || count(*)
 FROM app.family_entry_link k JOIN app.family_record r ON r.id = k.record_id AND r.ledger_id = k.family_ledger_id
-WHERE k.detached_at IS NULL AND k.posted_revision <> r.last_revision;
+WHERE k.detached_at IS NULL AND k.posted_revision > r.last_revision;
 
 -- HIST-4 part 1, V22 (D-1008, D-1194): the snapshot table; HIST-4 parts 2a and 2b, V23 (D-1224): restore_run and
 -- restore_item. Their columns in order, keys, CHECKs by the columns they name (no constraint's own text, D-917,
@@ -324,10 +333,11 @@ SELECT 'journal_entry_remember_deleted_import skips restore-archive '
 FROM pg_proc p
 WHERE p.pronamespace = 'app'::regnamespace AND p.proname = 'journal_entry_remember_deleted_import';
 
--- V22 and V23 invariants whatever the application writes: snapshots of personal ledgers only (D-1193), a restore run's
+-- V22 and V23 invariants whatever the application writes: snapshots of personal ledgers (D-1193) and, since HIST-5
+-- (D-1462), of family ones (type SHARED; V5 knows no other type), never of another type (DOM-1c), a restore run's
 -- snapshots in its own ledger, no item without its run.
-SELECT 'snapshots of a ledger that is not a personal one ' || count(*)
-FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id WHERE l.type <> 'PERSONAL';
+SELECT 'snapshots of a ledger that is neither a personal nor a family one ' || count(*)
+FROM app.snapshot s JOIN app.ledger l ON l.id = s.ledger_id WHERE l.type NOT IN ('PERSONAL', 'SHARED');
 
 SELECT 'restore runs whose snapshot belongs to another ledger ' || count(*)
 FROM app.restore_run r JOIN app.snapshot s ON s.id IN (r.snapshot_id, r.before_snapshot_id)

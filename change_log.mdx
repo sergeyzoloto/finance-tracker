@@ -3,6 +3,38 @@
 Newest first, one entry per completed task, each with the commit it landed in. The earlier
 multi-service version of the project (2024–2025) was removed in `011537c` ("from scratch").
 
+## 2026-12-24 · DOM-1c: HIST-5 checks accept family snapshots and their notifications (D-1549)
+
+Not committed yet.
+
+**Changes**
+- `deploy/checks/HIST-5.sql` and `deploy/checks/HIST-5.expected`: four checks were outdated by live features, and each now keeps its invariant without the assumption:
+  - "notifications of a kind other than the seven": the seven kinds of `notification_kind_check` (V20, plus `FAMILY_RESTORED` from V25 and `FAMILY_SNAPSHOT_CREATED` from V27).
+  - "snapshots of a ledger that is neither a personal nor a family one": the type is neither `PERSONAL` nor `SHARED`.
+  - "family members ahead of their ledger's revision" (was: behind it, with acceptance off): with acceptance on, a member lags until they accept.
+  - "attached family links posted past their record's last revision" (was: not at it): with acceptance on, a link waits until its member accepts.
+- The comments above these checks and the header were updated. The other row-counting checks were reviewed and left unchanged.
+- D-1549 in `docs/family-budget/requirements.md`.
+
+**Verified**
+- A throwaway `postgres:17-alpine` was migrated by Flyway to V27, and `HIST-5.sql` ran with the deploy's psql flags, read only. The output equals `HIST-5.expected` (141 lines) on:
+  - an empty database;
+  - ordinary personal data;
+  - plus a family MANUAL snapshot, its `FAMILY_SNAPSHOT_CREATED` notification and a family SNAPSHOT restore with its `FAMILY_RESTORED` notification, with acceptance on;
+  - plus a family record with a link waiting behind.
+- The old set on the same data differs on 4 lines.
+- Negative tries:
+  - An eighth notification kind is refused by `notification_kind_check`.
+  - A third ledger type is refused by `ledger_type_check`, so the snapshot check cannot count a row.
+  - A counter at head + 3 makes "members ahead" give 1.
+  - A link at last revision + 2 makes "links posted past" give 1.
+- `deploy/tests/run.sh`: exit 0, 174 passed, 0 failed, of 174 cases.
+- `deploy/tests/runbook-test.sh`: exit 0, all passed.
+
+**Open**
+- "snapshots of a family ledger whose maker is no member row of it" holds only because the code keeps member rows; `snapshot.created_by` has no foreign key.
+- No stage check guards "no counter behind with acceptance off". `deploy.sh acceptance off` asks only that no record is pending.
+
 ## 2026-12-23 · DOM-1b: configurable issuer and public URL, site files for zettelkast.com (D-1545..D-1548)
 
 Not committed yet.

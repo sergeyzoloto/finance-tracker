@@ -48,7 +48,7 @@ index notification_ledger_idx
 index notification_recipient_idx
 index notification_unread_idx
 notification_unread_idx is partial true
-notifications of a kind other than the five 0
+notifications of a kind other than the seven 0
 notifications whose range ends before it starts 0
 notifications whose recipient belongs to another ledger 0
 notifications to their own author 0
@@ -64,8 +64,8 @@ column ledger_member.accepted_revision bigint YES no default
 trigger ledger_member ledger_member_accepted_revision
 family members with an account and no accepted revision 0
 rows that are no active family member with an account but have an accepted revision 0
-family members behind their ledger's revision with acceptance off 0
-attached family links not posted at their record's last revision 0
+family members ahead of their ledger's revision 0
+attached family links posted past their record's last revision 0
 table restore_item p run_id,record_type,record_id,outcome,replaced_version_id,written_version_id
 table restore_run p id,ledger_id,kind,snapshot_id,target_revision,revision,before_snapshot_id,actor_member,at,counts,parent_run_id
 table snapshot p id,ledger_id,revision,name,kind,created_by,created_at
@@ -112,7 +112,7 @@ trigger restore_item restore_item_immutable runs restore_item_immutable
 trigger restore_run restore_run_immutable runs history_immutable
 trigger snapshot snapshot_immutable runs history_immutable
 journal_entry_remember_deleted_import skips restore-archive true
-snapshots of a ledger that is not a personal one 0
+snapshots of a ledger that is neither a personal nor a family one 0
 restore runs whose snapshot belongs to another ledger 0
 restore items without their run 0
 table snapshot_ledger p snapshot_id,ledger_id,revision,member_id
